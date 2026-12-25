@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CompiladorLN — Datos, instrucciones y fases</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="logo">LN</span><div><h1>CompiladorLN</h1><p>Memoria de máquina de 1000 enteros</p></div></div>
+    <div class="header-actions">
+      <label>Entradas <input id="inputs" value="3,4,-6,8"></label>
+      <label class="check"><input id="optimize" type="checkbox"> Optimizar</label>
+      <button id="compileBtn" class="primary">Ejecutar las 8 fases</button>
+    </div>
+  </header>
+  <main>
+    <section class="left">
+      <div class="tables">
+        <section class="data-panel">
+          <h2>Datos · localidades 000–099</h2>
+          <div class="navigate"><label for="dataJump">Ir a localidad</label><input id="dataJump" type="number" min="0" max="99" value="0"><button id="jumpData" class="secondary">Ir</button></div>
+          <table><thead><tr><th>Localidad</th><th>Valor</th><th>Comentario</th></tr></thead><tbody id="dataRows"></tbody></table>
+        </section>
+        <section class="delimiter-panel">
+          <h2>Delimitador</h2>
+          <table><thead><tr><th>100</th><th>-9</th><th>999</th><th>999</th><th>999</th></tr></thead><tbody><tr><td>100</td><td>-9</td><td>999</td><td>999</td><td>999</td></tr></tbody></table>
+        </section>
+      </div>
+      <section class="instruction-panel">
+        <div class="section-heading"><h2>Instrucciones · desde 101</h2><button id="addInstruction" class="secondary">Insertar fila</button></div>
+        <div class="navigate"><label for="instructionJump">Ir a localidad</label><input id="instructionJump" type="number" min="101" max="999" value="101"><button id="jumpInstruction" class="secondary">Ir</button></div>
+        <table><thead><tr><th>Localidad</th><th>Operación</th><th>Primero</th><th>Segundo</th><th>Resultado</th><th>Comentario #</th><th></th></tr></thead><tbody id="instructionRows"></tbody></table>
+      </section>
+    </section>
+    <aside>
+      <section class="phases"><h2>Las 8 fases</h2><div id="phaseTabs" role="tablist"></div><div id="phaseDetail" role="tabpanel">Compila para ver el detalle de cada fase.</div></section>
+      <section class="execution-panel">
+        <h2>Ejecución y cuádruplas</h2>
+        <div class="controls"><button id="firstStep" class="secondary">Inicio</button><button id="prevStep" class="secondary">Anterior</button><button id="nextStep" class="primary">Siguiente</button></div>
+        <pre id="quadruples"></pre>
+        <div id="execution" class="execution">Sin ejecución.</div>
+      </section>
+    </aside>
+  </main>
+  <div id="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
