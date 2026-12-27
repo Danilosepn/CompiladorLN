@@ -66,6 +66,7 @@ pub struct ObjectData {
 pub struct MachineResponse {
     pub success: bool,
     pub optimized: bool,
+    pub source: String,
     pub inputs: Vec<i64>,
     pub outputs: Vec<i64>,
     pub data: Vec<DataCell>,
@@ -92,13 +93,14 @@ pub struct MachineRequest {
 
 pub fn run_machine(request: &MachineRequest) -> MachineResponse {
     let mut diagnostics = Vec::new();
-    let (mut data, mut instructions) = if let Some(source) = &request.source {
-        parse_source(source, &mut diagnostics)
+    let source = if let Some(source) = &request.source {
+        source.clone()
     } else if !request.data.is_empty() || !request.instructions.is_empty() {
-        (request.data.clone(), request.instructions.clone())
+        source_from_tables(&request.data, &request.instructions)
     } else {
-        (Vec::new(), Vec::new())
+        String::new()
     };
+    let (mut data, mut instructions) = parse_source(&source, &mut diagnostics);
 
     data.sort_by_key(|cell| cell.locality);
     instructions.sort_by_key(|instruction| instruction.locality);
@@ -165,6 +167,7 @@ pub fn run_machine(request: &MachineRequest) -> MachineResponse {
     MachineResponse {
         success,
         optimized: request.optimize,
+        source,
         inputs: request.inputs.clone(),
         outputs,
         data,
@@ -196,7 +199,7 @@ pub fn prescribed_data() -> Vec<DataCell> {
         },
         DataCell {
             locality: 2,
-            value: 3,
+            value: 0,
             comment: "n".into(),
         },
         DataCell {
@@ -216,23 +219,8 @@ pub fn prescribed_data() -> Vec<DataCell> {
         },
         DataCell {
             locality: 6,
-            value: 6,
+            value: 0,
             comment: "Base A".into(),
-        },
-        DataCell {
-            locality: 7,
-            value: 4,
-            comment: "A[0]".into(),
-        },
-        DataCell {
-            locality: 8,
-            value: -6,
-            comment: "A[1]".into(),
-        },
-        DataCell {
-            locality: 9,
-            value: 8,
-            comment: "A[2]".into(),
         },
     ]
 }
@@ -241,6 +229,54 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
     vec![
         InstructionCell {
             locality: 101,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 1,
+            comment: "i = 0".into(),
+        },
+        InstructionCell {
+            locality: 102,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 2,
+            comment: "n = 0".into(),
+        },
+        InstructionCell {
+            locality: 103,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 3,
+            comment: "suma = 0".into(),
+        },
+        InstructionCell {
+            locality: 104,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 4,
+            comment: "promedio = 0".into(),
+        },
+        InstructionCell {
+            locality: 105,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 5,
+            comment: "temporal = 0".into(),
+        },
+        InstructionCell {
+            locality: 106,
+            op: "+0".into(),
+            first: 0,
+            second: 0,
+            result: 6,
+            comment: "base A = 0".into(),
+        },
+        InstructionCell {
+            locality: 107,
             op: "+8".into(),
             first: 0,
             second: 0,
@@ -248,55 +284,63 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
             comment: "Leer n".into(),
         },
         InstructionCell {
-            locality: 102,
+            locality: 108,
             op: "+8".into(),
             first: 0,
             second: 0,
-            result: 7,
-            comment: "Leer A[0]".into(),
+            result: 5,
+            comment: "Leer A[i]".into(),
         },
         InstructionCell {
-            locality: 103,
-            op: "+8".into(),
+            locality: 109,
+            op: "+5".into(),
+            first: 5,
+            second: 0,
+            result: 111,
+            comment: "Si A[i] >= 0, conservarlo".into(),
+        },
+        InstructionCell {
+            locality: 110,
+            op: "-1".into(),
+            first: 0,
+            second: 5,
+            result: 5,
+            comment: "Cambiar signo de los negativos".into(),
+        },
+        InstructionCell {
+            locality: 111,
+            op: "+6".into(),
+            first: 6,
+            second: 1,
+            result: 5,
+            comment: "Guardar A[i]".into(),
+        },
+        InstructionCell {
+            locality: 112,
+            op: "+7".into(),
+            first: 1,
+            second: 2,
+            result: 108,
+            comment: "Incrementar i y leer el siguiente valor".into(),
+        },
+        InstructionCell {
+            locality: 113,
+            op: "+0".into(),
             first: 0,
             second: 0,
-            result: 8,
-            comment: "Leer A[1]".into(),
+            result: 1,
+            comment: "Reiniciar i para recorrer A".into(),
         },
         InstructionCell {
-            locality: 104,
-            op: "+8".into(),
-            first: 0,
-            second: 0,
-            result: 9,
-            comment: "Leer A[2]".into(),
-        },
-        InstructionCell {
-            locality: 105,
+            locality: 114,
             op: "-6".into(),
             first: 6,
             second: 1,
             result: 5,
-            comment: "Leer A[i] en temporal".into(),
+            comment: "Leer A[i]".into(),
         },
         InstructionCell {
-            locality: 106,
-            op: "+3".into(),
-            first: 5,
-            second: 0,
-            result: 5,
-            comment: "Elevar temporal al cuadrado".into(),
-        },
-        InstructionCell {
-            locality: 107,
-            op: "-3".into(),
-            first: 5,
-            second: 0,
-            result: 5,
-            comment: "Raíz absoluta".into(),
-        },
-        InstructionCell {
-            locality: 108,
+            locality: 115,
             op: "+1".into(),
             first: 3,
             second: 5,
@@ -304,23 +348,23 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
             comment: "Acumular suma".into(),
         },
         InstructionCell {
-            locality: 109,
+            locality: 116,
             op: "+7".into(),
             first: 1,
             second: 2,
-            result: 105,
-            comment: "i++ y saltar si i<n".into(),
+            result: 114,
+            comment: "Incrementar i y recorrer A".into(),
         },
         InstructionCell {
-            locality: 110,
+            locality: 117,
             op: "-2".into(),
             first: 3,
             second: 2,
             result: 4,
-            comment: "Promedio entero suma/n".into(),
+            comment: "Dividir suma entre n".into(),
         },
         InstructionCell {
-            locality: 111,
+            locality: 118,
             op: "-8".into(),
             first: 4,
             second: 0,
@@ -328,7 +372,7 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
             comment: "Imprimir promedio".into(),
         },
         InstructionCell {
-            locality: 112,
+            locality: 119,
             op: "+9".into(),
             first: 0,
             second: 0,
@@ -336,6 +380,53 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
             comment: "Fin".into(),
         },
     ]
+}
+
+fn source_from_tables(data: &[DataCell], instructions: &[InstructionCell]) -> String {
+    let mut data = data.to_vec();
+    let mut instructions = instructions.to_vec();
+    data.sort_by_key(|cell| cell.locality);
+    instructions.sort_by_key(|instruction| instruction.locality);
+
+    let mut lines = data
+        .iter()
+        .map(|cell| {
+            format!(
+                "{:03} {}{}",
+                cell.locality,
+                cell.value,
+                format_source_comment(&cell.comment)
+            )
+        })
+        .collect::<Vec<_>>();
+    lines.push("100 -9 999 999 999".into());
+    lines.extend(instructions.iter().map(|instruction| {
+        let op = instruction.op.split_whitespace().collect::<String>();
+        format!(
+            "{:03} {} {:03} {:03} {:03}{}",
+            instruction.locality,
+            op,
+            instruction.first,
+            instruction.second,
+            instruction.result,
+            format_source_comment(&instruction.comment)
+        )
+    }));
+    lines.join("\n")
+}
+
+fn format_source_comment(comment: &str) -> String {
+    let comment = comment
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if comment.is_empty() {
+        String::new()
+    } else {
+        format!(" ; {comment}")
+    }
 }
 
 fn parse_source(
@@ -346,48 +437,36 @@ fn parse_source(
     let mut instructions = Vec::new();
     let mut delimiter_seen = false;
     for raw in source.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+        let (code, comment) = split_source_comment(raw);
+        let compact = code
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect::<String>();
+        if compact.is_empty() {
             continue;
         }
-        let code = line
-            .split('#')
-            .next()
-            .unwrap_or(line)
-            .split("//")
-            .next()
-            .unwrap_or(line)
-            .trim();
-        let comment = line
-            .split_once('#')
-            .map(|(_, c)| c.trim().to_string())
-            .unwrap_or_else(|| {
-                line.split_once("//")
-                    .map(|(_, c)| c.trim().to_string())
-                    .unwrap_or_default()
-            });
-        let parts: Vec<&str> = code.split_whitespace().collect();
-        if parts.len() < 2 {
+        if compact.len() < 3 || !compact.as_bytes()[..3].iter().all(u8::is_ascii_digit) {
             diagnostics.push(MachineDiagnostic {
-                phase: 2,
+                phase: 1,
                 severity: "error".into(),
-                message: "Fila sin datos/localidad".into(),
+                message: format!("Localidad inválida en la fila '{}'", raw.trim()),
                 locality: None,
             });
             continue;
         }
-        let locality = match parts[0].parse::<usize>() {
+        let locality = match compact[..3].parse::<usize>() {
             Ok(v) => v,
             Err(_) => {
                 diagnostics.push(MachineDiagnostic {
                     phase: 1,
                     severity: "error".into(),
-                    message: format!("Localidad inválida '{}'", parts[0]),
+                    message: format!("Localidad inválida '{}'", &compact[..3]),
                     locality: None,
                 });
                 continue;
             }
         };
+        let payload = &compact[3..];
         if locality < 100 {
             if delimiter_seen {
                 diagnostics.push(MachineDiagnostic {
@@ -397,16 +476,12 @@ fn parse_source(
                     locality: Some(locality),
                 });
             }
-            if parts.len() != 2 {
-                diagnostics.push(MachineDiagnostic {
-                    phase: 2,
-                    severity: "error".into(),
-                    message: "Una fila de datos requiere localidad y valor".into(),
-                    locality: Some(locality),
-                });
-                continue;
-            }
-            if let Ok(value) = parts[1].parse::<i64>() {
+            let value = if payload.is_empty() {
+                Some(0)
+            } else {
+                payload.parse::<i64>().ok()
+            };
+            if let Some(value) = value {
                 data.push(DataCell {
                     locality,
                     value,
@@ -437,8 +512,7 @@ fn parse_source(
                     locality: Some(100),
                 });
             }
-            delimiter_seen = true;
-            if parts.len() != 5 || parts[1..] != ["-9", "999", "999", "999"] {
+            if payload != "-9999999999" {
                 diagnostics.push(MachineDiagnostic {
                     phase: 2,
                     severity: "error".into(),
@@ -446,6 +520,7 @@ fn parse_source(
                     locality: Some(100),
                 });
             }
+            delimiter_seen = true;
         } else if locality <= 999 {
             if !delimiter_seen {
                 diagnostics.push(MachineDiagnostic {
@@ -455,24 +530,38 @@ fn parse_source(
                     locality: Some(locality),
                 });
             }
-            if parts.len() == 5 {
-                let op = parts[1].to_string();
-                let first = parse_operand(parts[2], locality, diagnostics);
-                let second = parse_operand(parts[3], locality, diagnostics);
-                let result = parse_operand(parts[4], locality, diagnostics);
+            if payload.len() == 11 && payload.is_ascii() {
+                let bytes = payload.as_bytes();
+                if !matches!(bytes[0], b'+' | b'-') || !bytes[1].is_ascii_digit() {
+                    diagnostics.push(MachineDiagnostic {
+                        phase: 1,
+                        severity: "error".into(),
+                        message: "El opcode requiere signo y un dígito".into(),
+                        locality: Some(locality),
+                    });
+                    continue;
+                }
+                let sign = bytes[0] as char;
+                let opcode = bytes[1] as char;
+                let operation = format!("{sign}{opcode}");
+                let operands = [
+                    parse_fixed_operand(&bytes[2..5], locality, diagnostics),
+                    parse_fixed_operand(&bytes[5..8], locality, diagnostics),
+                    parse_fixed_operand(&bytes[8..11], locality, diagnostics),
+                ];
                 instructions.push(InstructionCell {
                     locality,
-                    op,
-                    first,
-                    second,
-                    result,
+                    op: operation,
+                    first: operands[0],
+                    second: operands[1],
+                    result: operands[2],
                     comment,
                 });
             } else {
                 diagnostics.push(MachineDiagnostic {
-                    phase: 2,
+                    phase: 1,
                     severity: "error".into(),
-                    message: "Una instrucción requiere op + tres operandos".into(),
+                    message: "La instrucción requiere signo, código de operación y tres operandos de tres dígitos".into(),
                     locality: Some(locality),
                 });
             }
@@ -496,14 +585,37 @@ fn parse_source(
     (data, instructions)
 }
 
-fn parse_operand(token: &str, locality: usize, diagnostics: &mut Vec<MachineDiagnostic>) -> usize {
-    match token.parse::<usize>() {
-        Ok(v) => v,
-        Err(_) => {
+fn split_source_comment(line: &str) -> (&str, String) {
+    let marker = [(";", 1), ("#", 1), ("//", 2)]
+        .into_iter()
+        .filter_map(|(marker, length)| line.find(marker).map(|index| (index, length)))
+        .min_by_key(|(index, _)| *index);
+    if let Some((index, marker_length)) = marker {
+        (
+            &line[..index],
+            line[index + marker_length..].trim().to_string(),
+        )
+    } else {
+        (line, String::new())
+    }
+}
+
+fn parse_fixed_operand(
+    token: &[u8],
+    locality: usize,
+    diagnostics: &mut Vec<MachineDiagnostic>,
+) -> usize {
+    let parsed = std::str::from_utf8(token)
+        .ok()
+        .filter(|digits| digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<usize>().ok());
+    match parsed {
+        Some(v) => v,
+        None => {
             diagnostics.push(MachineDiagnostic {
-                phase: 3,
+                phase: 1,
                 severity: "error".into(),
-                message: format!("Operando inválido '{}'", token),
+                message: "Cada operando debe contener exactamente tres dígitos".into(),
                 locality: Some(locality),
             });
             0
@@ -578,6 +690,30 @@ fn validate(
             });
         }
         let control_flow = matches!(instruction.op.as_str(), "+4" | "-4" | "+5" | "-5" | "+7");
+        let required_zero_operands: &[(&str, usize)] = match instruction.op.as_str() {
+            "+0" | "+3" | "-3" => &[("Op2", instruction.second)],
+            "+8" => &[("Op1", instruction.first), ("Op2", instruction.second)],
+            "-8" => &[("Op2", instruction.second), ("Op3", instruction.result)],
+            "+9" => &[
+                ("Op1", instruction.first),
+                ("Op2", instruction.second),
+                ("Op3", instruction.result),
+            ],
+            _ => &[],
+        };
+        for (operand, value) in required_zero_operands {
+            if *value != 0 {
+                diagnostics.push(MachineDiagnostic {
+                    phase: 3,
+                    severity: "error".into(),
+                    message: format!(
+                        "{operand} debe ser 000 para la operación {}",
+                        instruction.op
+                    ),
+                    locality: Some(instruction.locality),
+                });
+            }
+        }
         if instruction.first >= 100 || instruction.second >= 100 {
             diagnostics.push(MachineDiagnostic {
                 phase: 3,
@@ -690,6 +826,15 @@ fn optimize(mut quads: Vec<Quadruple>) -> Vec<Quadruple> {
     quads
 }
 
+fn vector_address(base: usize, index: i64) -> Option<usize> {
+    let base = i64::try_from(base).ok()?;
+    let address = base.checked_add(1)?.checked_add(index)?;
+    if address <= base || address >= 100 {
+        return None;
+    }
+    usize::try_from(address).ok()
+}
+
 fn quadruples_for_object(quads: &[Quadruple]) -> Vec<Quadruple> {
     quads.to_vec()
 }
@@ -700,7 +845,7 @@ fn execute(
     inputs: &[i64],
     diagnostics: &mut Vec<MachineDiagnostic>,
 ) -> (Vec<i64>, Vec<RamStep>) {
-    const MAX_EXECUTION_STEPS: usize = 1_000;
+    const MAX_EXECUTION_STEPS: usize = 10_000;
     let mut ram = memory.to_vec();
     let mut outputs = Vec::new();
     let mut steps = Vec::new();
@@ -818,8 +963,8 @@ fn execute(
                 let jump = match quad.op.as_str() {
                     "+4" => a == b,
                     "-4" => a != b,
-                    "+5" => a > b,
-                    "-5" => a < b,
+                    "+5" => a >= b,
+                    "-5" => a <= b,
                     _ => false,
                 };
                 message = format!("SALTO {} si {} {} {}", quad.result, a, quad.op, b);
@@ -827,18 +972,20 @@ fn execute(
             }
             "+6" => {
                 let iii = ram.get(quad.second).copied().unwrap_or(0);
-                let address = quad.first as i64 + 1 + iii;
                 let value = ram.get(quad.result).copied().unwrap_or(0);
-                if address < 1 || address >= 100 {
+                let Some(address) = vector_address(quad.first, iii) else {
                     diagnostics.push(MachineDiagnostic {
                         phase: 8,
                         severity: "error".into(),
-                        message: format!("Acceso vectorial fuera de 001-099: {}", address),
+                        message: format!(
+                            "Acceso vectorial fuera del arreglo con base {:03} e índice {}",
+                            quad.first, iii
+                        ),
                         locality: Some(locality),
                     });
                     break;
-                }
-                ram[address as usize] = value;
+                };
+                ram[address] = value;
                 message = format!(
                     "A[i] GUARDAR i={} dirección={} valor={}",
                     iii, address, value
@@ -847,20 +994,20 @@ fn execute(
             }
             "-6" => {
                 let iii = ram.get(quad.second).copied().unwrap_or(0);
-                let address = quad.first as i64 + 1 + iii;
-                if address < 1 || address >= 100 {
+                let Some(address) = vector_address(quad.first, iii) else {
                     diagnostics.push(MachineDiagnostic {
                         phase: 8,
                         severity: "error".into(),
-                        message: format!("Acceso vectorial fuera de 001-099: {}", address),
+                        message: format!(
+                            "Acceso vectorial fuera del arreglo con base {:03} e índice {}",
+                            quad.first, iii
+                        ),
                         locality: Some(locality),
                     });
                     break;
-                }
-                let value = ram[address as usize];
-                if quad.result < ram.len() {
-                    ram[quad.result] = value;
-                }
+                };
+                let value = ram[address];
+                ram[quad.result] = value;
                 message = format!("A[i] LEER i={} dirección={} valor={}", iii, address, value);
                 locality += 1;
             }

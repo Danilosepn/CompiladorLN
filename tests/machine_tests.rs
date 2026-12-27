@@ -1,7 +1,9 @@
-use compilador_ln::machine::{run_machine, MachineRequest};
+use compilador_ln::machine::{
+    prescribed_data, prescribed_instructions, run_machine, MachineRequest,
+};
 
 fn exercise_source() -> &'static str {
-    "000 0\n002 3\n003 0\n004 0\n005 0\n006 6\n007 4\n008 -6\n009 8\n100 -9 999 999 999\n101 +8 000 000 002\n102 +8 000 000 007\n103 +8 000 000 008\n104 +8 000 000 009\n105 -6 006 001 005\n106 +3 005 000 005\n107 -3 005 000 005\n108 +1 003 005 003\n109 +7 001 002 105\n110 -2 003 002 004\n111 -8 004 000 000\n112 +9 000 000 000"
+    "000 0 ; constante cero\n001 0 ; índice\n002 0 ; cantidad de elementos\n003 0 ; suma\n004 0 ; promedio\n005 0 ; temporal\n006 0 ; base A\n100 -9 999 999 999 ; delimitador\n101 + 0 000 000 001 ; inicializar i\n102 + 0 000 000 002 ; inicializar n\n103 + 0 000 000 003 ; inicializar suma\n104 + 0 000 000 004 ; inicializar promedio\n105 + 0 000 000 005 ; inicializar temporal\n106 + 0 000 000 006 ; inicializar base A\n107 + 8 000 000 002 ; leer n\n108 + 8 000 000 005 ; leer elemento\n109 + 5 005 000 111 ; si elemento >= 0\n110 - 1 000 005 005 ; cambiar signo\n111 + 6 006 001 005 ; guardar A[i]\n112 + 7 001 002 108 ; continuar lectura\n113 + 0 000 000 001 ; reiniciar i\n114 - 6 006 001 005 ; leer A[i]\n115 + 1 003 005 003 ; acumular\n116 + 7 001 002 114 ; recorrer vector\n117 - 2 003 002 004 ; dividir suma/n\n118 - 8 004 000 000 ; imprimir\n119 + 9 000 000 000 ; fin"
 }
 
 #[test]
@@ -26,7 +28,7 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             assert_eq!(step.memory[0], 0);
             assert_eq!(step.memory[2], 3);
             assert_eq!(step.memory[7], 4);
-            assert_eq!(step.memory[8], -6);
+            assert_eq!(step.memory[8], 6);
             assert_eq!(step.memory[9], 8);
         }
     }
@@ -34,9 +36,8 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
 
 #[test]
 fn cambiar_una_entrada_altera_el_promedio_absoluto() {
-    let altered = exercise_source().replace("007 4\n", "007 1\n");
     let response = run_machine(&MachineRequest {
-        source: Some(altered),
+        source: Some(exercise_source().into()),
         data: Vec::new(),
         instructions: Vec::new(),
         inputs: vec![3, 1, -6, 8],
@@ -48,15 +49,45 @@ fn cambiar_una_entrada_altera_el_promedio_absoluto() {
 
 #[test]
 fn n_no_se_incluye_en_el_vector_y_el_resultado_no_usa_ceil() {
-    let source = exercise_source().replace("009 8\n", "009 7\n");
     let response = run_machine(&MachineRequest {
-        source: Some(source),
+        source: Some(exercise_source().into()),
         data: Vec::new(),
         instructions: Vec::new(),
         inputs: vec![3, 4, -6, 7],
         optimize: false,
     });
     assert_eq!(response.outputs, vec![5]);
+}
+
+#[test]
+fn traduce_filas_de_editor_a_fuente_y_ejecuta_el_programa_original() {
+    for optimize in [false, true] {
+        let response = run_machine(&MachineRequest {
+            source: None,
+            data: prescribed_data(),
+            instructions: prescribed_instructions(),
+            inputs: vec![3, 4, -6, 8],
+            optimize,
+        });
+        assert!(response.success, "{:?}", response.diagnostics);
+        assert_eq!(response.outputs, vec![6]);
+        assert!(response.source.contains("100 -9 999 999 999"));
+        assert!(response.source.contains("101 +0 000 000 001"));
+        assert!(response.source.contains("119 +9 000 000 000"));
+        assert!(response.phases.iter().all(|phase| phase.success));
+    }
+}
+
+#[test]
+fn acepta_campos_contiguos_valor_omitido_y_comentarios_de_punto_y_coma() {
+    let response = run_source(
+        "000 ; cero\n001 ; inicializado por defecto\n100-9999999999; delimitador\n101+0000000001; mover cero\n102-8000000000; imprimir cero\n103+9000000000; fin",
+        &[],
+    );
+    assert!(response.success, "{:?}", response.diagnostics);
+    assert_eq!(response.outputs, vec![0]);
+    assert_eq!(response.data[1].value, 0);
+    assert_eq!(response.data[1].comment, "inicializado por defecto");
 }
 
 fn run_source(source: &str, inputs: &[i64]) -> compilador_ln::machine::MachineResponse {
@@ -83,7 +114,9 @@ fn saltos_condicionales_no_escriben_en_memoria() {
         ("+4", 4, 4, true),
         ("-4", 4, 3, true),
         ("+5", 5, 4, true),
+        ("+5", 4, 4, true),
         ("-5", 3, 4, true),
+        ("-5", 4, 4, true),
         ("+4", 4, 3, false),
         ("-4", 4, 4, false),
         ("+5", 3, 4, false),
@@ -108,6 +141,19 @@ fn acceso_vectorial_suma_entrada_y_fin() {
     assert_eq!(response.outputs, vec![84]);
     assert_eq!(response.steps.last().unwrap().memory[7], 42);
     assert_eq!(response.steps.last().unwrap().memory[0], 0);
+}
+
+#[test]
+fn acceso_vectorial_rechaza_indices_negativos_y_overflow() {
+    let source = "000 0\n001 0\n006 0\n010 42\n100 -9 999 999 999\n101 +8 000 000 001\n102 +6 006 001 010\n103 +9 000 000 000";
+    for index in [-1, i64::MAX] {
+        let response = run_source(source, &[index]);
+        assert!(!response.success);
+        assert!(response
+            .diagnostics
+            .iter()
+            .any(|d| d.phase == 8 && d.message.contains("fuera del arreglo")));
+    }
 }
 
 #[test]
@@ -146,6 +192,27 @@ fn rechaza_delimitador_entrada_y_division_invalidos() {
         .diagnostics
         .iter()
         .any(|d| d.phase == 3 && d.message.contains("incrementar")));
+
+    for instruction in [
+        "101 +0 001 001 002",
+        "101 +8 001 000 002",
+        "101 -8 001 001 000",
+        "101 +9 001 000 000",
+        "101 -0 000 000 001",
+        "101 -7 000 000 001",
+    ] {
+        let source =
+            format!("000 0\n001 1\n002 0\n100 -9 999 999 999\n{instruction}\n102 +9 000 000 000");
+        let response = run_source(&source, &[7]);
+        assert!(
+            !response.success,
+            "accepted invalid operand layout: {instruction}"
+        );
+        assert!(response
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.phase == 3));
+    }
 
     let unresolved_jump =
         "000 0\n001 1\n002 1\n100 -9 999 999 999\n101 +4 001 002 120\n102 +9 000 000 000";
@@ -202,7 +269,7 @@ fn fases_se_detienen_en_el_primer_error_y_no_inventan_codigo() {
     });
     assert!(!empty.success);
     assert!(empty.instructions.is_empty());
-    assert!(empty.diagnostics.iter().any(|d| d.phase == 3));
+    assert!(empty.diagnostics.iter().any(|d| d.phase == 2));
 }
 
 #[test]
@@ -245,7 +312,7 @@ fn limita_bucles_sin_fin_y_guarda_el_error_en_fase_ocho() {
         &[],
     );
     assert!(!response.success);
-    assert_eq!(response.steps.len(), 1_000);
+    assert_eq!(response.steps.len(), 10_000);
     assert!(response
         .diagnostics
         .iter()

@@ -1,6 +1,6 @@
 # CompiladorLN
 
-Compilador didáctico escrito en Rust. El backend procesa una máquina educativa con `int[1000]`, datos en 000-099, delimitador en 100 e instrucciones desde 101. La interfaz conserva HTML/CSS/JS.
+Compilador didáctico en Rust con una interfaz HTML/CSS/JS para editar datos e instrucciones. La fuente definida por la especificación es lenguaje de máquina por localidades; no hay una sintaxis adicional de pseudolenguaje de alto nivel.
 
 ## Ejecución
 
@@ -10,7 +10,7 @@ Compilador didáctico escrito en Rust. El backend procesa una máquina educativa
 cargo run
 ```
 
-Abre `http://localhost:8080`. Puedes cambiar el puerto:
+Abre `http://localhost:8080`. Para cambiar el puerto:
 
 ```bash
 PORT=3000 cargo run
@@ -25,81 +25,67 @@ cargo run
 
 Abre `http://localhost:8080`.
 
-## Prueba rápida
+## Ejemplo original
+
+La interfaz precarga el programa y sus comentarios. Al pulsar **Traducir y ejecutar**, Rust serializa las filas del editor a la fuente mostrada en la vista previa, analiza esa fuente y ejecuta el mismo pipeline. Con entradas `3,4,-6,8` (n=3 y vector `[4,-6,8]`) imprime `6`, con o sin optimización.
 
 ```text
-000 0
-002 3
-003 0
-004 0
-005 0
-006 6
-007 4
-008 -6
-009 8
-100 -9 999 999 999
-101 +8 000 000 002
-102 +8 000 000 007
-103 +8 000 000 008
-104 +8 000 000 009
-105 -6 006 001 005
-106 +3 005 000 005
-107 -3 005 000 005
-108 +1 003 005 003
-109 +7 001 002 105
-110 -2 003 002 004
-111 -8 004 000 000
-112 +9 000 000 000
+000 0 ; constante cero
+001 0 ; i
+002 0 ; n
+003 0 ; suma
+004 0 ; promedio
+005 0 ; temporal
+006 0 ; base A
+100 -9 999 999 999 ; delimitador
+101 + 0 000 000 001
+102 + 0 000 000 002
+103 + 0 000 000 003
+104 + 0 000 000 004
+105 + 0 000 000 005
+106 + 0 000 000 006
+107 + 8 000 000 002
+108 + 8 000 000 005
+109 + 5 005 000 111
+110 - 1 000 005 005
+111 + 6 006 001 005
+112 + 7 001 002 108
+113 + 0 000 000 001
+114 - 6 006 001 005
+115 + 1 003 005 003
+116 + 7 001 002 114
+117 - 2 003 002 004
+118 - 8 004 000 000
+119 + 9 000 000 000
 ```
 
-La ejecución con entradas `3,4,-6,8` imprime `6`, con y sin optimización.
+## Formato de fuente
+
+- Datos en `000`–`099`: localidad de tres dígitos, valor entero opcional (si se omite, vale cero) y comentario opcional después de `;`.
+- Localidad `000` es constante cero y no admite escritura.
+- Separador exacto: `100 -9 999 999 999`.
+- Instrucciones desde `101`: localidad, signo, código de operación y tres operandos de tres dígitos. Los espacios entre campos pueden omitirse; por ejemplo, `101 + 8 000 000 001` y `101+8000000001` son equivalentes.
+- Se exige un separador y al menos una instrucción FIN `+9`. Se admiten comentarios `;`, `#` y `//`.
+
+El ISA incluye `+0` MOVE; `+1/-1` suma/resta; `+2/-2` multiplicación/división entera; `+3/-3` cuadrado/raíz entera; `+4/-4` salto por igualdad/desigualdad; `+5/-5` salto por `>=`/`<=`; `+6/-6` escritura/lectura de `A[i]`; `+7` incremento y salto cuando `i<n`; `+8` lectura de entrada; `-8` impresión; `+9` FIN. `-0` y `-7` no son válidos.
 
 ## API
 
-`GET /api/health`
+- `GET /api/health`: estado del motor.
+- `GET /api/phases`: nombres de las ocho fases.
+- `POST /api/machine`: acepta filas JSON de `data` e `instructions` de la interfaz y genera fuente en Rust antes de compilarla; también acepta `source`.
+- `POST /api/compile`: acepta `source` de máquina.
 
-Respuesta: estado del motor.
-
-`POST /api/machine`
+Ejemplo mínimo de `POST /api/compile`:
 
 ```json
-{"source":"000 0\n002 3\n003 0\n004 0\n005 0\n006 6\n007 4\n008 -6\n009 8\n100 -9 999 999 999\n101 +8 000 000 002\n102 +8 000 000 007\n103 +8 000 000 008\n104 +8 000 000 009\n105 -6 006 001 005\n106 +3 005 000 005\n107 -3 005 000 005\n108 +1 003 005 003\n109 +7 001 002 105\n110 -2 003 002 004\n111 -8 004 000 000\n112 +9 000 000 000","inputs":[3,4,-6,8],"optimize":false}
+{"source":"000 0\n100 -9 999 999 999\n101 -8 000 000 000\n102 +9 000 000 000","inputs":[],"optimize":false}
 ```
 
-Devuelve el resultado de cada una de las ocho etapas, datos, cuádruplas, objeto, estados de RAM y salida. Las etapas posteriores se marcan como no ejecutadas cuando falla una etapa previa; la fase de ensamblado rechaza saltos sin destino y huecos en la caída secuencial. La VM limita cada programa a 1.000 pasos para evitar ciclos sin fin y el servidor acepta cuerpos HTTP de hasta 1 MiB.
+La respuesta incluye la fuente, diagnósticos por localidad, las ocho fases, cuádruplas, objeto, salida y snapshots de la RAM de 1000 enteros. Cada programa tiene un límite de 10.000 pasos; el servidor limita cada cuerpo HTTP a 1 MiB.
 
-`POST /api/compile` requiere el campo `source` con texto en formato de localidades. `POST /api/machine` también admite `data` e `instructions` como arreglos JSON, que es lo que usa el editor.
+## Alcance actual
 
-## Formato de máquina/RAM
+El traductor implementado convierte las filas del editor a la fuente de máquina especificada y las procesa en el pipeline Rust. Las etapas paran ante errores; el ensamblador verifica destinos de salto, caída secuencial, operandos reservados y FIN. La optimización es local y limitada a identidades aritméticas. La interfaz ejecuta y permite recorrer los snapshots paso a paso.
 
-- localidades `000`–`099`: datos;
-- localidad `100`: delimitador `-9 999 999 999`;
-- instrucciones desde `101`: `localidad operación operando1 operando2 resultado`.
-
-Cada fila de datos contiene localidad y valor; el delimitador debe aparecer una sola vez antes del código, y cada instrucción debe tener cinco campos. Se admiten comentarios `#` y `//`.
-
-Ejemplo del caso vectorial:
-
-```text
-000 3
-001 4
-002 -6
-003 8
-100 -9 999 999 999
-101 +3 007 000 010
-102 -3 010 000 011
-103 -8 011 000 000
-104 +9 000 000 000
-```
-
-Las operaciones implementadas incluyen movimiento `+0`, suma `+1`, producto `+2`, cuadrado `+3`, raíz `-3`, resta `-1`, división entera `-2`, saltos condicionales `+4/-4/+5/-5`, acceso vectorial `+6/-6`, incremento/salto `+7`, lectura `+8`, fin `+9` y escritura `-8`. `+4` salta cuando los operandos son iguales; `-4`, distintos; `+5`, primero mayor; `-5`, primero menor.
-
-## Arquitectura
-
-- `src/machine.rs`: análisis de filas, validación, cuádruplas, optimización local y VM.
-- `src/main.rs`: servidor HTTP mínimo y archivos estáticos.
-- `web/`: interfaz HTML/CSS/JS.
-
-## Alcance pendiente
-
-La ruta actual procesa directamente el formato de localidades; todavía no traduce el pseudolenguaje fuente del adjunto. Las ocho fases son etapas concretas para ese formato, pero no ocho compiladores independientes ni un pipeline de traducción desde lenguaje fuente. La optimización se limita a identidades aritméticas locales. Las condiciones exactas de cada salto y restricciones extendidas deben cotejarse con el documento original antes de declarar compatibilidad total.
+No se implementa ni se inventa sintaxis de alto nivel porque no forma parte del lenguaje definido. La verificación visual detallada contra el documento de diseño y cualquier observación del documento identificada como no normativa siguen pendientes de cotejo.
