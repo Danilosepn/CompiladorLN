@@ -12,7 +12,7 @@
     <div class="header-actions">
       <label>Entradas <input id="inputs" value="3,4,-6,8"></label>
       <label class="check"><input id="optimize" type="checkbox"> Optimizar</label>
-      <button id="compileBtn" class="primary">Ejecutar las 8 fases</button>
+      <button id="compileBtn" class="primary">Traducir y ejecutar</button>
     </div>
   </header>
   <main>
@@ -32,6 +32,7 @@
         <div class="section-heading"><h2>Instrucciones · desde 101</h2><button id="addInstruction" class="secondary">Insertar fila</button></div>
         <div class="navigate"><label for="instructionJump">Ir a localidad</label><input id="instructionJump" type="number" min="101" max="999" value="101"><button id="jumpInstruction" class="secondary">Ir</button></div>
         <table><thead><tr><th>Localidad</th><th>Operación</th><th>Primero</th><th>Segundo</th><th>Resultado</th><th>Comentario #</th><th></th></tr></thead><tbody id="instructionRows"></tbody></table>
+        <details class="source-preview"><summary>Fuente de máquina generada por Rust</summary><p id="sourceStatus">La fuente se genera desde las tablas al compilar.</p><pre id="sourcePreview"></pre></details>
       </section>
     </section>
     <aside>

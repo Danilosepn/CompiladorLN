@@ -3,27 +3,31 @@ const instructionRows=document.getElementById('instructionRows');
 let data=Array.from({length:100},(_,locality)=>({locality,value:0,comment:''}));
 data[0]={locality:0,value:0,comment:'Constante cero'};
 data[1]={locality:1,value:0,comment:'i'};
-data[2]={locality:2,value:3,comment:'n'};
+data[2]={locality:2,value:0,comment:'n'};
 data[3]={locality:3,value:0,comment:'Suma'};
 data[4]={locality:4,value:0,comment:'Promedio'};
 data[5]={locality:5,value:0,comment:'Temporal'};
-data[6]={locality:6,value:6,comment:'Base A'};
-data[7]={locality:7,value:4,comment:'A[0]'};
-data[8]={locality:8,value:-6,comment:'A[1]'};
-data[9]={locality:9,value:8,comment:'A[2]'};
+data[6]={locality:6,value:0,comment:'Base A'};
 let instructions=[
- {locality:101,op:'+8',first:0,second:0,result:2,comment:'Leer n'},
- {locality:102,op:'+8',first:0,second:0,result:7,comment:'Leer A[0]'},
- {locality:103,op:'+8',first:0,second:0,result:8,comment:'Leer A[1]'},
- {locality:104,op:'+8',first:0,second:0,result:9,comment:'Leer A[2]'},
- {locality:105,op:'-6',first:6,second:1,result:5,comment:'Leer A[i]'},
- {locality:106,op:'+3',first:5,second:0,result:5,comment:'Elevar temporal'},
- {locality:107,op:'-3',first:5,second:0,result:5,comment:'Raíz absoluta'},
- {locality:108,op:'+1',first:3,second:5,result:3,comment:'Acumular suma'},
- {locality:109,op:'+7',first:1,second:2,result:105,comment:'i++ y saltar si i<n'},
- {locality:110,op:'-2',first:3,second:2,result:4,comment:'División entera suma/n'},
- {locality:111,op:'-8',first:4,second:0,result:0,comment:'Imprimir promedio'},
- {locality:112,op:'+9',first:0,second:0,result:0,comment:'Fin'}
+ {locality:101,op:'+0',first:0,second:0,result:1,comment:'Inicializar i'},
+ {locality:102,op:'+0',first:0,second:0,result:2,comment:'Inicializar n'},
+ {locality:103,op:'+0',first:0,second:0,result:3,comment:'Inicializar suma'},
+ {locality:104,op:'+0',first:0,second:0,result:4,comment:'Inicializar promedio'},
+ {locality:105,op:'+0',first:0,second:0,result:5,comment:'Inicializar temporal'},
+ {locality:106,op:'+0',first:0,second:0,result:6,comment:'Inicializar base A'},
+ {locality:107,op:'+8',first:0,second:0,result:2,comment:'Leer n'},
+ {locality:108,op:'+8',first:0,second:0,result:5,comment:'Leer elemento'},
+ {locality:109,op:'+5',first:5,second:0,result:111,comment:'Si elemento >= 0, guardar'},
+ {locality:110,op:'-1',first:0,second:5,result:5,comment:'Negar elemento negativo'},
+ {locality:111,op:'+6',first:6,second:1,result:5,comment:'Guardar en A[i]'},
+ {locality:112,op:'+7',first:1,second:2,result:108,comment:'Leer los siguientes elementos'},
+ {locality:113,op:'+0',first:0,second:0,result:1,comment:'Reiniciar i'},
+ {locality:114,op:'-6',first:6,second:1,result:5,comment:'Leer A[i]'},
+ {locality:115,op:'+1',first:3,second:5,result:3,comment:'Acumular valor absoluto'},
+ {locality:116,op:'+7',first:1,second:2,result:114,comment:'Recorrer el vector'},
+ {locality:117,op:'-2',first:3,second:2,result:4,comment:'División entera suma/n'},
+ {locality:118,op:'-8',first:4,second:0,result:0,comment:'Imprimir promedio'},
+ {locality:119,op:'+9',first:0,second:0,result:0,comment:'Fin'}
 ];
 let steps=[];let stepIndex=0;
 
@@ -31,7 +35,8 @@ function renderData(){
  dataRows.innerHTML=data.map(cell=>`<tr><td>${String(cell.locality).padStart(3,'0')}</td><td><input data-kind="data" data-index="${cell.locality}" value="${cell.value}"></td><td><input data-kind="data-comment" data-index="${cell.locality}" value="${escapeHtml(cell.comment)}"></td></tr>`).join('');
  dataRows.querySelectorAll('input').forEach(input=>input.addEventListener('input',()=>{
   const index=Number(input.dataset.index);
-  if(input.dataset.kind==='data'){data[index].value=Number(input.value)||0}else{data[index].comment=input.value}
+  if(input.dataset.kind==='data'){data[index].value=input.value}else{data[index].comment=input.value}
+  markSourceDirty();
  }));
 }
 function renderInstructions(){
@@ -40,10 +45,11 @@ function renderInstructions(){
  instructionRows.innerHTML=rendered+`<tr class="ghost-row"><td>${next<1000?String(next).padStart(3,'0'):'—'}</td><td colspan="5">Fila fantasma: añadir una instrucción</td><td><button class="secondary" id="insertGhost" ${next>=1000?'disabled':''}>Insertar</button></td></tr>`;
  instructionRows.querySelectorAll('input').forEach(input=>input.addEventListener('input',()=>{
   const index=Number(input.dataset.index),field=input.dataset.field;
-  instructions[index][field]=['locality','first','second','result'].includes(field)?(Number(input.value)||0):input.value;
+  instructions[index][field]=input.value;
+  markSourceDirty();
  }));
  instructionRows.querySelectorAll('[data-delete]').forEach(button=>button.addEventListener('click',()=>{
-  instructions.splice(Number(button.dataset.delete),1);renderInstructions();
+  instructions.splice(Number(button.dataset.delete),1);renderInstructions();markSourceDirty();
  }));
  document.getElementById('insertGhost').addEventListener('click',insertInstruction);
 }
@@ -56,7 +62,7 @@ function insertInstruction(){
  const locality=nextInstructionLocality();
  if(locality>999)return;
  instructions.push({locality,op:'+0',first:0,second:0,result:1,comment:''});
- instructions.sort((a,b)=>a.locality-b.locality);renderInstructions();
+ instructions.sort((a,b)=>a.locality-b.locality);renderInstructions();markSourceDirty();
 }
 renderData();renderInstructions();
 
@@ -76,21 +82,32 @@ function jumpTo(kind,locality){
 
 async function runMachine(){
  const button=document.getElementById('compileBtn');button.disabled=true;
+ const isIntegerField=value=>/^[+-]?\d+$/.test(String(value).trim())&&Number.isSafeInteger(Number(value));
+ if(data.some(cell=>!isIntegerField(cell.locality)||!isIntegerField(cell.value))||
+    instructions.some(cell=>!isIntegerField(cell.locality)||!isIntegerField(cell.first)||!isIntegerField(cell.second)||!isIntegerField(cell.result))){
+  toast('Completa las localidades, valores y operandos con enteros válidos');
+  button.disabled=false;
+  return;
+ }
  const inputText=document.getElementById('inputs').value.trim();
  const inputs=inputText?inputText.split(',').map(v=>v.trim()):[];
- if(inputs.some(v=>v===''||!Number.isSafeInteger(Number(v)))){
+ if(inputs.some(v=>!isIntegerField(v))){
   toast('Las entradas deben ser enteros válidos separados por comas');
   button.disabled=false;
   return;
  }
  try{
-  const response=await fetch('/api/machine',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data,instructions,inputs:inputs.map(Number),optimize:document.getElementById('optimize').checked})});
+  const numericData=data.map(cell=>({...cell,locality:Number(cell.locality),value:Number(cell.value)}));
+  const numericInstructions=instructions.map(cell=>({...cell,locality:Number(cell.locality),first:Number(cell.first),second:Number(cell.second),result:Number(cell.result)}));
+  const response=await fetch('/api/machine',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:numericData,instructions:numericInstructions,inputs:inputs.map(Number),optimize:document.getElementById('optimize').checked})});
   const result=await response.json();
   data=result.data||data;instructions=result.instructions||instructions;
+  document.getElementById('sourcePreview').textContent=result.source||'';
+  document.getElementById('sourceStatus').textContent='Fuente traducida por Rust desde las filas de datos e instrucciones.';
   steps=result.steps||[];stepIndex=0;
   renderData();renderInstructions();renderPhases(result.phases||[]);renderQuadruples(result.quadruples||[]);renderStep();
   toast(result.success?'Ejecución válida':'Errores encontrados');
- }catch(_){toast('No se pudo conectar con Rust')}finally{button.disabled=false}
+ }catch(error){toast(`Error en la solicitud: ${error.message}`)}finally{button.disabled=false}
 }
 function renderPhases(phases){
  const tabs=document.getElementById('phaseTabs');
@@ -118,6 +135,9 @@ function renderStep(){
  if(currentRow)currentRow.classList.add('ram-highlight');
  const ramRows=step.memory.slice(0,101).map((value,locality)=>`<tr><td>${String(locality).padStart(3,'0')}</td><td>${value}</td></tr>`).join('');
  document.getElementById('execution').innerHTML=`<h3>Paso ${stepIndex+1} de ${steps.length}: ${escapeHtml(step.message)}</h3><strong>RAM de datos y delimitador · 000–100</strong><table><thead><tr><th>Localidad</th><th>Valor</th></tr></thead><tbody>${ramRows}</tbody></table><div class="output"><strong>Salida:</strong> ${step.output.length?step.output.join(', '):'—'}</div>`;
+}
+function markSourceDirty(){
+ document.getElementById('sourceStatus').textContent='Las tablas cambiaron; vuelve a compilar para actualizar la fuente.';
 }
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'})[c])}
 function toast(message){const el=document.getElementById('toast');el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2200)}
