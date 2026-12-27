@@ -1,28 +1,82 @@
 use compilador_ln::machine::{run_machine, MachineRequest};
 use std::env;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
+const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
+
 fn main() {
-    let port = env::var("PORT").ok().and_then(|p|p.parse().ok()).unwrap_or(8080);
+    let port = env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
     let address = format!("0.0.0.0:{port}");
-    let listener = TcpListener::bind(&address).unwrap_or_else(|e|panic!("No se pudo iniciar el servidor en {address}: {e}"));
+    let listener = TcpListener::bind(&address)
+        .unwrap_or_else(|e| panic!("No se pudo iniciar el servidor en {address}: {e}"));
     println!("CompiladorLN disponible en http://localhost:{port}");
-    for stream in listener.incoming().flatten() { handle(stream); }
+    for stream in listener.incoming().flatten() {
+        handle(stream);
+    }
 }
 
 fn handle(mut stream: TcpStream) {
-    let mut buffer=[0u8;65536];
-    let size=match stream.read(&mut buffer){Ok(n)=>n,Err(_)=>return};
-    let request=String::from_utf8_lossy(&buffer[..size]);
-    let mut lines=request.lines();
-    let head=lines.next().unwrap_or("");
-    let mut parts=head.split_whitespace();
-    let method=parts.next().unwrap_or("");
-    let path=parts.next().unwrap_or("/");
-    let path_only=path.split('?').next().unwrap_or("/");
+    let Ok(reader_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader_stream);
+    let mut head = String::new();
+    if reader.read_line(&mut head).is_err() || head.is_empty() {
+        return;
+    }
+    let mut content_length = 0usize;
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if line == "\r\n" || line == "\n" => break,
+            Ok(_) => {
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        let Ok(length) = value.trim().parse::<usize>() else {
+                            write_http_response(
+                                &mut stream,
+                                "400 Bad Request",
+                                "application/json",
+                                br#"{"error":"Content-Length invalido"}"#,
+                            );
+                            return;
+                        };
+                        content_length = length;
+                    }
+                }
+            }
+        }
+    }
+    if content_length > MAX_REQUEST_BODY_BYTES {
+        write_http_response(
+            &mut stream,
+            "413 Payload Too Large",
+            "application/json",
+            br#"{"error":"La solicitud supera el limite de 1 MiB"}"#,
+        );
+        return;
+    }
+    let mut body_bytes = vec![0u8; content_length];
+    if reader.read_exact(&mut body_bytes).is_err() {
+        write_http_response(
+            &mut stream,
+            "400 Bad Request",
+            "application/json",
+            br#"{"error":"Cuerpo HTTP incompleto"}"#,
+        );
+        return;
+    }
+    let body = String::from_utf8_lossy(&body_bytes);
+    let mut parts = head.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("/");
+    let path_only = path.split('?').next().unwrap_or("/");
 
-    let body=request.split("\r\n\r\n").nth(1).unwrap_or("").trim_end_matches('\0').to_string();
     let (status,ctype,bytes)=match (method,path_only) {
         ("GET","/"|"/index.html") => ("200 OK","text/html; charset=utf-8",include_bytes!("../web/index.html").to_vec()),
         ("GET","/styles.css") => ("200 OK","text/css; charset=utf-8",include_bytes!("../web/styles.css").to_vec()),
@@ -35,31 +89,46 @@ fn handle(mut stream: TcpStream) {
                     let response=run_machine(&request);
                     ("200 OK","application/json",serde_json::to_vec(&response).unwrap_or_else(|_|b"{}".to_vec()))
                 }
-                Err(e)=>("400 Bad Request","application/json",format!(r#"{{"success":false,"diagnostics":[{{"phase":1,"severity":"error","message":"JSON inválido: {}","locality":0}}]}}"#,e).into_bytes())
+                Err(e)=>json_error("JSON inválido",&e.to_string())
             }
         }
         ("POST","/api/compile"|"/api/compilar"|"/compile") => {
-            match serde_json::from_str::<serde_json::Value>(&body) {
-                Ok(v)=>{
-                    let source=v.get("source").and_then(|s|s.as_str()).unwrap_or("");
-                    if source.lines().next().is_some_and(|line| line.trim().split_whitespace().next().and_then(|v|v.parse::<usize>().ok()).is_some()) {
-                        let request=MachineRequest {source:Some(source.into()),data:Vec::new(),instructions:Vec::new(),inputs:v.get("inputs").and_then(|i|i.as_array()).map(|a|a.iter().filter_map(|n|n.as_i64()).collect()).unwrap_or_default(),optimize:v.get("optimize").and_then(|b|b.as_bool()).unwrap_or(false)};
+            match serde_json::from_str::<MachineRequest>(&body) {
+                Ok(request)=>{
+                    if request.source.is_some() {
                         let response=run_machine(&request);
                         ("200 OK","application/json",serde_json::to_vec(&response).unwrap_or_else(|_|b"{}".to_vec()))
                     } else {
-                        let body=format!(r#"{{"success":false,"diagnostics":[{{"phase":1,"severity":"error","message":"Se requiere el formato de máquina: datos 000-099, delimitador 100 e instrucciones desde 101","locality":null}}]}}"#);
-                        ("400 Bad Request","application/json",body.into_bytes())
+                        json_error("Falta el campo obligatorio 'source'","/api/compile procesa texto en formato de máquina")
                     }
                 }
-                Err(e)=>{
-                    let body=format!(r#"{{"success":false,"errors":[{{"phase":"api","severity":"error","message":"JSON inválido: {}","line":1,"column":1}}],"phases":[]}}"#,e);
-                    ("400 Bad Request","application/json",body.into_bytes())
-                }
+                Err(e)=>json_error("JSON inválido",&e.to_string())
             }
         }
         _ => ("404 Not Found","application/json",br#"{"error":"Ruta no encontrada"}"#.to_vec()),
     };
-    let response=format!("HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",bytes.len());
-    let _=stream.write_all(response.as_bytes());
-    let _=stream.write_all(&bytes);
+    write_http_response(&mut stream, status, ctype, &bytes);
+}
+
+fn json_error(prefix: &str, detail: &str) -> (&'static str, &'static str, Vec<u8>) {
+    let body = serde_json::json!({
+        "success":false,
+        "diagnostics":[{
+            "phase":1,
+            "severity":"error",
+            "message":format!("{prefix}: {detail}"),
+            "locality":null
+        }]
+    });
+    (
+        "400 Bad Request",
+        "application/json",
+        serde_json::to_vec(&body).unwrap_or_else(|_| b"{\"success\":false}".to_vec()),
+    )
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+    let response=format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len());
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.write_all(body);
 }

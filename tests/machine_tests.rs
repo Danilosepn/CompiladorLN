@@ -17,6 +17,11 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
         assert!(response.success, "{:?}", response.diagnostics);
         assert_eq!(response.outputs, vec![6]);
         assert_eq!(response.phases.len(), 8);
+        assert!(response.phases.iter().all(|phase| phase.success));
+        assert!(response
+            .steps
+            .iter()
+            .all(|step| step.locality == step.quad.locality));
         if let Some(step) = response.steps.last() {
             assert_eq!(step.memory[0], 0);
             assert_eq!(step.memory[2], 3);
@@ -24,7 +29,6 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             assert_eq!(step.memory[8], -6);
             assert_eq!(step.memory[9], 8);
         }
-
     }
 }
 
@@ -35,7 +39,7 @@ fn cambiar_una_entrada_altera_el_promedio_absoluto() {
         source: Some(altered),
         data: Vec::new(),
         instructions: Vec::new(),
-        inputs: vec![3,1,-6,8],
+        inputs: vec![3, 1, -6, 8],
         optimize: false,
     });
     assert!(response.success, "{:?}", response.diagnostics);
@@ -44,13 +48,12 @@ fn cambiar_una_entrada_altera_el_promedio_absoluto() {
 
 #[test]
 fn n_no_se_incluye_en_el_vector_y_el_resultado_no_usa_ceil() {
-    let source = exercise_source()
-        .replace("009 8\n", "009 7\n");
+    let source = exercise_source().replace("009 8\n", "009 7\n");
     let response = run_machine(&MachineRequest {
         source: Some(source),
         data: Vec::new(),
         instructions: Vec::new(),
-        inputs: vec![3,4,-6,7],
+        inputs: vec![3, 4, -6, 7],
         optimize: false,
     });
     assert_eq!(response.outputs, vec![5]);
@@ -58,82 +61,100 @@ fn n_no_se_incluye_en_el_vector_y_el_resultado_no_usa_ceil() {
 
 fn run_source(source: &str, inputs: &[i64]) -> compilador_ln::machine::MachineResponse {
     run_machine(&MachineRequest {
-        source:Some(source.into()),
-        data:Vec::new(),
-        instructions:Vec::new(),
-        inputs:inputs.to_vec(),
-        optimize:false,
+        source: Some(source.into()),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        inputs: inputs.to_vec(),
+        optimize: false,
     })
 }
 
 #[test]
 fn operaciones_aritmeticas_y_move() {
     let source="000 0\n001 8\n002 2\n010 0\n011 0\n012 0\n013 0\n014 0\n015 0\n016 0\n100 -9 999 999 999\n101 +0 001 000 010\n102 +1 001 002 011\n103 +2 001 002 012\n104 +3 002 000 013\n105 -1 001 002 014\n106 -2 001 002 015\n107 -3 001 000 016\n108 -8 010 000 000\n109 -8 011 000 000\n110 -8 012 000 000\n111 -8 013 000 000\n112 -8 014 000 000\n113 -8 015 000 000\n114 -8 016 000 000\n115 +9 000 000 000";
-    let response=run_source(source,&[]);
-    assert!(response.success,"{:?}",response.diagnostics);
-    assert_eq!(response.outputs,vec![8,10,16,4,6,4,2]);
+    let response = run_source(source, &[]);
+    assert!(response.success, "{:?}", response.diagnostics);
+    assert_eq!(response.outputs, vec![8, 10, 16, 4, 6, 4, 2]);
 }
 
 #[test]
 fn saltos_condicionales_no_escriben_en_memoria() {
-    for (op,a,b,jumps) in [
-        ("+4",4,4,true),
-        ("-4",4,3,true),
-        ("+5",5,4,true),
-        ("-5",3,4,true),
-        ("+4",4,3,false),
-        ("-4",4,4,false),
-        ("+5",3,4,false),
-        ("-5",5,4,false),
+    for (op, a, b, jumps) in [
+        ("+4", 4, 4, true),
+        ("-4", 4, 3, true),
+        ("+5", 5, 4, true),
+        ("-5", 3, 4, true),
+        ("+4", 4, 3, false),
+        ("-4", 4, 4, false),
+        ("+5", 3, 4, false),
+        ("-5", 5, 4, false),
     ] {
         let source=format!("000 0\n001 {a}\n002 {b}\n003 9\n004 8\n100 -9 999 999 999\n101 {op} 001 002 103\n102 -8 003 000 000\n103 -8 004 000 000\n104 +9 000 000 000");
-        let response=run_source(&source,&[]);
-        assert!(response.success,"{}: {:?}",op,response.diagnostics);
-        assert_eq!(response.outputs.first()==Some(&8),jumps,"op={op}, a={a}, b={b}");
+        let response = run_source(&source, &[]);
+        assert!(response.success, "{}: {:?}", op, response.diagnostics);
+        assert_eq!(
+            response.outputs.first() == Some(&8),
+            jumps,
+            "op={op}, a={a}, b={b}"
+        );
     }
 }
 
 #[test]
 fn acceso_vectorial_suma_entrada_y_fin() {
     let source="000 0\n001 0\n006 6\n007 0\n008 0\n009 0\n010 42\n011 0\n100 -9 999 999 999\n101 +8 000 000 001\n102 +6 006 001 010\n103 -6 006 001 011\n104 +1 011 010 012\n105 -8 012 000 000\n106 +9 000 000 000";
-    let response=run_source(source,&[0]);
-    assert!(response.success,"{:?}",response.diagnostics);
-    assert_eq!(response.outputs,vec![84]);
-    assert_eq!(response.steps.last().unwrap().memory[7],42);
-    assert_eq!(response.steps.last().unwrap().memory[0],0);
+    let response = run_source(source, &[0]);
+    assert!(response.success, "{:?}", response.diagnostics);
+    assert_eq!(response.outputs, vec![84]);
+    assert_eq!(response.steps.last().unwrap().memory[7], 42);
+    assert_eq!(response.steps.last().unwrap().memory[0], 0);
 }
 
 #[test]
 fn rechaza_delimitador_entrada_y_division_invalidos() {
-    let missing_delimiter="000 0\n101 +9 000 000 000";
-    let response=run_source(missing_delimiter,&[]);
+    let missing_delimiter = "000 0\n101 +9 000 000 000";
+    let response = run_source(missing_delimiter, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==2));
+    assert!(response.diagnostics.iter().any(|d| d.phase == 2));
 
-    let write_zero="000 0\n100 -9 999 999 999\n101 +8 000 000 000\n102 +9 000 000 000";
-    let response=run_source(write_zero,&[12]);
+    let write_zero = "000 0\n100 -9 999 999 999\n101 +8 000 000 000\n102 +9 000 000 000";
+    let response = run_source(write_zero, &[12]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==3));
+    assert!(response.diagnostics.iter().any(|d| d.phase == 3));
 
-    let divide_zero="000 0\n001 8\n002 0\n003 0\n100 -9 999 999 999\n101 -2 001 002 003\n102 +9 000 000 000";
-    let response=run_source(divide_zero,&[]);
+    let divide_zero =
+        "000 0\n001 8\n002 0\n003 0\n100 -9 999 999 999\n101 -2 001 002 003\n102 +9 000 000 000";
+    let response = run_source(divide_zero, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==8 && d.message.contains("cero")));
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 8 && d.message.contains("cero")));
 
-    let nonzero_constant="000 9\n100 -9 999 999 999\n101 +9 000 000 000";
-    let response=run_source(nonzero_constant,&[]);
+    let nonzero_constant = "000 9\n100 -9 999 999 999\n101 +9 000 000 000";
+    let response = run_source(nonzero_constant, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==3 && d.message.contains("constante cero")));
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 3 && d.message.contains("constante cero")));
 
-    let increment_zero="000 0\n001 1\n100 -9 999 999 999\n101 +7 000 001 101\n102 +9 000 000 000";
-    let response=run_source(increment_zero,&[]);
+    let increment_zero = "000 0\n001 1\n100 -9 999 999 999\n101 +7 000 001 101\n102 +9 000 000 000";
+    let response = run_source(increment_zero, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==3 && d.message.contains("incrementar")));
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 3 && d.message.contains("incrementar")));
 
-    let unresolved_jump="000 0\n001 1\n002 1\n100 -9 999 999 999\n101 +4 001 002 120\n102 +9 000 000 000";
-    let response=run_source(unresolved_jump,&[]);
+    let unresolved_jump =
+        "000 0\n001 1\n002 1\n100 -9 999 999 999\n101 +4 001 002 120\n102 +9 000 000 000";
+    let response = run_source(unresolved_jump, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==7 && d.message.contains("destino")));
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 7 && d.message.contains("destino")));
 
     for malformed in [
         "000 0\n100 -9 999 999 999\n001 4\n101 +9 000 000 000",
@@ -142,25 +163,124 @@ fn rechaza_delimitador_entrada_y_division_invalidos() {
         "000 0\n100 -9 999 999 999\n101 +9 000 000 000 extra",
         "000 0\n000 0\n100 -9 999 999 999\n101 +9 000 000 000",
     ] {
-        let response=run_source(malformed,&[]);
-        assert!(!response.success,"accepted malformed source: {malformed}");
+        let response = run_source(malformed, &[]);
+        assert!(!response.success, "accepted malformed source: {malformed}");
     }
 }
 
 #[test]
 fn reporta_overflow_aritmetico_sin_escribir_valores_invalidos() {
-    let source=format!("000 0\n001 {}\n002 1\n003 0\n100 -9 999 999 999\n101 +1 001 002 003\n102 +9 000 000 000",i64::MAX);
-    let response=run_source(&source,&[]);
+    let source = format!(
+        "000 0\n001 {}\n002 1\n003 0\n100 -9 999 999 999\n101 +1 001 002 003\n102 +9 000 000 000",
+        i64::MAX
+    );
+    let response = run_source(&source, &[]);
     assert!(!response.success);
-    assert!(response.diagnostics.iter().any(|d|d.phase==8&&d.message.contains("Desbordamiento")));
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 8 && d.message.contains("Desbordamiento")));
+}
+
+#[test]
+fn fases_se_detienen_en_el_primer_error_y_no_inventan_codigo() {
+    let response = run_source("000 0\n101 +9 000 000 000", &[]);
+    assert!(!response.success);
+    assert!(response.quadruples.is_empty());
+    assert!(response.steps.is_empty());
+    assert!(response.phases[0].success);
+    assert!(!response.phases[1].success);
+    assert!(response.phases[2..].iter().all(|phase| !phase.success));
+    assert!(response.phases[2].summary.starts_with("No ejecutada"));
+
+    let empty = run_machine(&MachineRequest {
+        source: None,
+        data: Vec::new(),
+        instructions: Vec::new(),
+        inputs: Vec::new(),
+        optimize: false,
+    });
+    assert!(!empty.success);
+    assert!(empty.instructions.is_empty());
+    assert!(empty.diagnostics.iter().any(|d| d.phase == 3));
+}
+
+#[test]
+fn ensamblado_detecta_huecos_en_caida_secuencial() {
+    let response = run_source(
+        "000 0\n001 5\n002 0\n100 -9 999 999 999\n101 +0 001 000 002\n103 +9 000 000 000",
+        &[],
+    );
+    assert!(!response.success);
+    assert!(response.phases[3].success);
+    assert!(response.phases[4].success);
+    assert!(response.phases[5].success);
+    assert!(!response.phases[6].success);
+    assert!(!response.phases[7].success);
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 7 && d.message.contains("102")));
+}
+
+#[test]
+fn fallo_de_ejecucion_se_reporta_en_la_fase_ocho() {
+    let response = run_source(
+        "000 0\n001 8\n002 0\n003 0\n100 -9 999 999 999\n101 -2 001 002 003\n102 +9 000 000 000",
+        &[],
+    );
+    assert!(!response.success);
+    assert!(response.phases[..7].iter().all(|phase| phase.success));
+    assert!(!response.phases[7].success);
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 8 && d.message.contains("cero")));
+}
+
+#[test]
+fn limita_bucles_sin_fin_y_guarda_el_error_en_fase_ocho() {
+    let response = run_source(
+        "000 0\n100 -9 999 999 999\n101 +4 000 000 101\n102 +9 000 000 000",
+        &[],
+    );
+    assert!(!response.success);
+    assert_eq!(response.steps.len(), 1_000);
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.phase == 8 && d.message.contains("límite de seguridad")));
+}
+
+#[test]
+fn avisa_sobre_entradas_que_el_programa_no_consumio() {
+    let response = run_machine(&MachineRequest {
+        source: Some("000 0\n100 -9 999 999 999\n101 +9 000 000 000".into()),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        inputs: vec![42],
+        optimize: false,
+    });
+    assert!(response.success);
+    assert!(response.phases[7].success);
+    assert!(response
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == "warning" && d.message.contains("no se consumieron")));
 }
 
 #[test]
 fn optimizacion_conserva_resultado_y_reduce_operacion_identidad() {
     let source="000 0\n001 12\n002 0\n003 0\n100 -9 999 999 999\n101 +1 001 000 003\n102 -8 003 000 000\n103 +9 000 000 000";
-    let raw=run_source(source,&[]);
-    let optimized=run_machine(&MachineRequest{source:Some(source.into()),data:Vec::new(),instructions:Vec::new(),inputs:Vec::new(),optimize:true});
+    let raw = run_source(source, &[]);
+    let optimized = run_machine(&MachineRequest {
+        source: Some(source.into()),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        inputs: Vec::new(),
+        optimize: true,
+    });
     assert!(raw.success && optimized.success);
-    assert_eq!(raw.outputs,optimized.outputs);
-    assert_eq!(optimized.quadruples[0].op,"+0");
+    assert_eq!(raw.outputs, optimized.outputs);
+    assert_eq!(optimized.quadruples[0].op, "+0");
 }

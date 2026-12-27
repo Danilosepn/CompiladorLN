@@ -31,7 +31,7 @@ function renderData(){
  dataRows.innerHTML=data.map(cell=>`<tr><td>${String(cell.locality).padStart(3,'0')}</td><td><input data-kind="data" data-index="${cell.locality}" value="${cell.value}"></td><td><input data-kind="data-comment" data-index="${cell.locality}" value="${escapeHtml(cell.comment)}"></td></tr>`).join('');
  dataRows.querySelectorAll('input').forEach(input=>input.addEventListener('input',()=>{
   const index=Number(input.dataset.index);
-  if(input.dataset.kind==='data'){data[index].value=Number(input.value)||0}else{data[index].comment=input.value}
+  if(input.dataset.kind==='data'){data[index].value=input.value}else{data[index].comment=input.value}
  }));
 }
 function renderInstructions(){
@@ -40,7 +40,7 @@ function renderInstructions(){
  instructionRows.innerHTML=rendered+`<tr class="ghost-row"><td>${next<1000?String(next).padStart(3,'0'):'—'}</td><td colspan="5">Fila fantasma: añadir una instrucción</td><td><button class="secondary" id="insertGhost" ${next>=1000?'disabled':''}>Insertar</button></td></tr>`;
  instructionRows.querySelectorAll('input').forEach(input=>input.addEventListener('input',()=>{
   const index=Number(input.dataset.index),field=input.dataset.field;
-  instructions[index][field]=['locality','first','second','result'].includes(field)?(Number(input.value)||0):input.value;
+  instructions[index][field]=input.value;
  }));
  instructionRows.querySelectorAll('[data-delete]').forEach(button=>button.addEventListener('click',()=>{
   instructions.splice(Number(button.dataset.delete),1);renderInstructions();
@@ -76,21 +76,30 @@ function jumpTo(kind,locality){
 
 async function runMachine(){
  const button=document.getElementById('compileBtn');button.disabled=true;
+ const isIntegerField=value=>/^[+-]?\d+$/.test(String(value).trim())&&Number.isSafeInteger(Number(value));
+ if(data.some(cell=>!isIntegerField(cell.locality)||!isIntegerField(cell.value))||
+    instructions.some(cell=>!isIntegerField(cell.locality)||!isIntegerField(cell.first)||!isIntegerField(cell.second)||!isIntegerField(cell.result))){
+  toast('Completa las localidades, valores y operandos con enteros válidos');
+  button.disabled=false;
+  return;
+ }
  const inputText=document.getElementById('inputs').value.trim();
  const inputs=inputText?inputText.split(',').map(v=>v.trim()):[];
- if(inputs.some(v=>v===''||!Number.isSafeInteger(Number(v)))){
+ if(inputs.some(v=>!isIntegerField(v))){
   toast('Las entradas deben ser enteros válidos separados por comas');
   button.disabled=false;
   return;
  }
  try{
-  const response=await fetch('/api/machine',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data,instructions,inputs:inputs.map(Number),optimize:document.getElementById('optimize').checked})});
+  const numericData=data.map(cell=>({...cell,locality:Number(cell.locality),value:Number(cell.value)}));
+  const numericInstructions=instructions.map(cell=>({...cell,locality:Number(cell.locality),first:Number(cell.first),second:Number(cell.second),result:Number(cell.result)}));
+  const response=await fetch('/api/machine',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data:numericData,instructions:numericInstructions,inputs:inputs.map(Number),optimize:document.getElementById('optimize').checked})});
   const result=await response.json();
   data=result.data||data;instructions=result.instructions||instructions;
   steps=result.steps||[];stepIndex=0;
   renderData();renderInstructions();renderPhases(result.phases||[]);renderQuadruples(result.quadruples||[]);renderStep();
   toast(result.success?'Ejecución válida':'Errores encontrados');
- }catch(_){toast('No se pudo conectar con Rust')}finally{button.disabled=false}
+ }catch(error){toast(`Error en la solicitud: ${error.message}`)}finally{button.disabled=false}
 }
 function renderPhases(phases){
  const tabs=document.getElementById('phaseTabs');

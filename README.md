@@ -66,7 +66,9 @@ Respuesta: estado del motor.
 {"source":"000 0\n002 3\n003 0\n004 0\n005 0\n006 6\n007 4\n008 -6\n009 8\n100 -9 999 999 999\n101 +8 000 000 002\n102 +8 000 000 007\n103 +8 000 000 008\n104 +8 000 000 009\n105 -6 006 001 005\n106 +3 005 000 005\n107 -3 005 000 005\n108 +1 003 005 003\n109 +7 001 002 105\n110 -2 003 002 004\n111 -8 004 000 000\n112 +9 000 000 000","inputs":[3,4,-6,8],"optimize":false}
 ```
 
-Devuelve las ocho fases, datos, cuádruplas, objeto generado, estados de RAM y salida.
+Devuelve el resultado de cada una de las ocho etapas, datos, cuádruplas, objeto, estados de RAM y salida. Las etapas posteriores se marcan como no ejecutadas cuando falla una etapa previa; la fase de ensamblado rechaza saltos sin destino y huecos en la caída secuencial. La VM limita cada programa a 1.000 pasos para evitar ciclos sin fin y el servidor acepta cuerpos HTTP de hasta 1 MiB.
+
+`POST /api/compile` requiere el campo `source` con texto en formato de localidades. `POST /api/machine` también admite `data` e `instructions` como arreglos JSON, que es lo que usa el editor.
 
 ## Formato de máquina/RAM
 
@@ -100,4 +102,4 @@ Las operaciones implementadas incluyen movimiento `+0`, suma `+1`, producto `+2`
 
 ## Alcance pendiente
 
-La ruta actual compila el formato de localidades directamente; todavía no traduce todas las variantes de pseudolenguaje natural del adjunto. Las ocho fases producen informes y verificaciones parciales, no ocho compiladores independientes. La optimización se limita a identidades aritméticas seguras. Las condiciones exactas de cada salto y restricciones extendidas deben cotejarse con el documento original antes de declarar compatibilidad total.
+La ruta actual procesa directamente el formato de localidades; todavía no traduce el pseudolenguaje fuente del adjunto. Las ocho fases son etapas concretas para ese formato, pero no ocho compiladores independientes ni un pipeline de traducción desde lenguaje fuente. La optimización se limita a identidades aritméticas locales. Las condiciones exactas de cada salto y restricciones extendidas deben cotejarse con el documento original antes de declarar compatibilidad total.
