@@ -82,10 +82,10 @@ Ejemplo mínimo de `POST /api/compile`:
 {"source":"000 0\n100 -9 999 999 999\n101 -8 000 000 000\n102 +9 000 000 000","inputs":[],"optimize":false}
 ```
 
-La respuesta incluye la fuente, diagnósticos por localidad, las ocho fases, cuádruplas, objeto, salida y snapshots de la RAM de 1000 enteros. Cada programa tiene un límite de 10.000 pasos; el servidor limita cada cuerpo HTTP a 1 MiB.
+La respuesta incluye la fuente traducida, diagnósticos por fase/localidad, tokens y traza del AFD, árbol sintáctico, informe semántico, cuádruplas antes y después de optimizar, palabras de objeto, salida y snapshots de la RAM de 1000 enteros. Las fases posteriores a un error se identifican como no ejecutadas. Cada programa tiene un límite de 10.000 pasos; la traza visible del AFD captura hasta 4.096 transiciones y el servidor limita cada cuerpo HTTP a 1 MiB.
 
 ## Alcance actual
 
-El traductor implementado convierte las filas del editor a la fuente de máquina especificada y las procesa en el pipeline Rust. Las etapas paran ante errores; el ensamblador verifica destinos de salto, caída secuencial, operandos reservados y FIN. La optimización es local y limitada a identidades aritméticas. La interfaz ejecuta y permite recorrer los snapshots paso a paso.
+El traductor implementado convierte las filas del editor a la fuente de máquina especificada y las procesa en el pipeline Rust. Las etapas paran ante errores. La validación semántica comprueba localidades, opcodes, operandos reservados y escrituras; el ensamblador verifica destinos de salto, caída secuencial y FIN. El generador produce palabras codificadas en la RAM y la VM las decodifica desde memoria para ejecutar. La optimización construye bloques y aplica identidades aritméticas locales conservadoras, con valores de datos iniciales conocidos solo al entrar en el primer bloque; no elimina ni reordena instrucciones y conserva localidades y ramas. La interfaz expone artefactos de las fases, editor de tablas, navegación por localidades y ejecución paso a paso.
 
-No se implementa ni se inventa sintaxis de alto nivel porque no forma parte del lenguaje definido. La verificación visual detallada contra el documento de diseño y cualquier observación del documento identificada como no normativa siguen pendientes de cotejo.
+No se implementa ni se inventa sintaxis de alto nivel porque no forma parte del lenguaje definido. La optimización no realiza análisis global ni elimina bloques inalcanzables. El AFD ofrece una traza acotada para inspección; todas las líneas se analizan aunque la traza de transiciones se trunque.

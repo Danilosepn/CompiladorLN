@@ -24,12 +24,36 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             .steps
             .iter()
             .all(|step| step.locality == step.quad.locality));
+        assert_eq!(response.object.memory_size, 1000);
+        assert_eq!(response.object.entry, 101);
+        assert_eq!(response.object.words.len(), 19);
+        assert_eq!(response.object.words[0].word, 1);
+        assert_eq!(response.object.words[9].word, -1_000_005_005);
+        assert_eq!(response.object.words[10].word, 6_006_001_005);
+        assert_eq!(response.object.words[17].word, -8_004_000_000);
+        assert_eq!(response.object.words[18].word, 9_000_000_000);
+        assert_eq!(response.optimization_report.vector_barriers, vec![111, 114]);
+        assert!(!response.optimization_report.blocks.is_empty());
+        for locality in [109, 111, 112, 114, 116] {
+            let original = response
+                .unoptimized_quadruples
+                .iter()
+                .find(|quad| quad.locality == locality)
+                .unwrap();
+            let optimized = response
+                .quadruples
+                .iter()
+                .find(|quad| quad.locality == locality)
+                .unwrap();
+            assert_eq!(original.op, optimized.op, "loc. {locality}");
+        }
         if let Some(step) = response.steps.last() {
             assert_eq!(step.memory[0], 0);
             assert_eq!(step.memory[2], 3);
             assert_eq!(step.memory[7], 4);
             assert_eq!(step.memory[8], 6);
             assert_eq!(step.memory[9], 8);
+            assert_eq!(step.memory[119], 9_000_000_000);
         }
     }
 }
@@ -88,6 +112,104 @@ fn acepta_campos_contiguos_valor_omitido_y_comentarios_de_punto_y_coma() {
     assert_eq!(response.outputs, vec![0]);
     assert_eq!(response.data[1].value, 0);
     assert_eq!(response.data[1].comment, "inicializado por defecto");
+}
+
+#[test]
+fn preprocesa_tokeniza_con_afd_y_construye_arbol_descendente() {
+    let response = run_source(
+        "000 0 ; cero\n001 # valor predeterminado\n100 -9 999 999 999\n101 +8 000 000 001\n102 -8 001 000 000\n103 +9 000 000 000",
+        &[7],
+    );
+    assert!(response.success, "{:?}", response.diagnostics);
+    assert_eq!(response.outputs, vec![7]);
+    assert_eq!(response.preprocessed_lines.len(), 6);
+    assert_eq!(response.preprocessed_lines[1].code, "001");
+    assert_eq!(
+        response.preprocessed_lines[1].comment,
+        "valor predeterminado"
+    );
+    assert!(response
+        .tokens
+        .iter()
+        .any(|token| { token.kind == "Opcode" && token.lexeme == "+8" && token.line == 4 }));
+    assert!(response.dfa_trace.total_steps > 0);
+    assert_eq!(
+        response.dfa_trace.steps.len(),
+        response.dfa_trace.total_steps
+    );
+    assert!(!response.dfa_trace.truncated);
+    assert!(response
+        .dfa_trace
+        .steps
+        .iter()
+        .any(|step| step.emitted_token.as_deref() == Some("Opcode=+8")));
+    assert_eq!(response.parse_tree.kind, "Programa");
+    assert_eq!(response.parse_tree.children.len(), 6);
+    assert_eq!(response.phases[0].name, "Preprocesamiento y DFA léxico");
+    assert_eq!(response.phases[1].name, "Análisis sintáctico descendente");
+    assert!(response
+        .phases
+        .iter()
+        .all(|phase| !phase.details.is_empty()));
+}
+
+#[test]
+fn api_permite_omitir_comentarios_en_filas() {
+    let request: MachineRequest = serde_json::from_str(
+        r#"{"data":[{"locality":0,"value":0}],"instructions":[{"locality":101,"op":"+9","first":0,"second":0,"result":0}]}"#,
+    )
+    .unwrap();
+    assert_eq!(request.data[0].comment, "");
+    assert_eq!(request.instructions[0].comment, "");
+    let response = run_machine(&request);
+    assert!(response.success, "{:?}", response.diagnostics);
+}
+
+#[test]
+fn errores_lexicos_y_sintacticos_detienen_las_fases_posteriores() {
+    let lexical = run_source(
+        "000 0\n100 -9 999 999 999\n101 +8 000 00x 001\n102 +9 000 000 000",
+        &[7],
+    );
+    assert!(!lexical.success);
+    assert!(!lexical.phases[0].success);
+    assert!(lexical.phases[1..].iter().all(|phase| !phase.success));
+    assert!(
+        lexical
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.phase == 1
+                && diagnostic.message.contains("Línea 3, columna"))
+    );
+    assert!(lexical
+        .dfa_trace
+        .steps
+        .iter()
+        .any(|step| step.to_state == "Error"));
+
+    let syntax = run_source("000 0\n100 -8 999 999 999\n101 +9 000 000 000", &[]);
+    assert!(!syntax.success);
+    assert!(syntax.phases[0].success);
+    assert!(!syntax.phases[1].success);
+    assert!(syntax.phases[2..].iter().all(|phase| !phase.success));
+    assert!(syntax
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.phase == 2
+            && diagnostic.message.contains("delimitador debe ser")));
+    assert!(syntax.unoptimized_quadruples.is_empty());
+    assert!(syntax.object.words.is_empty());
+    assert!(syntax.phases[2..]
+        .iter()
+        .all(|phase| phase.details[0].starts_with("No ejecutada:")));
+
+    let semantic = run_source("000 1\n100 -9 999 999 999\n101 +9 000 000 000", &[]);
+    assert!(!semantic.success);
+    assert!(semantic.phases[0].success && semantic.phases[1].success);
+    assert!(!semantic.phases[2].success);
+    assert!(semantic.phases[3..]
+        .iter()
+        .all(|phase| phase.details[0].starts_with("No ejecutada:")));
 }
 
 fn run_source(source: &str, inputs: &[i64]) -> compilador_ln::machine::MachineResponse {
@@ -350,4 +472,11 @@ fn optimizacion_conserva_resultado_y_reduce_operacion_identidad() {
     assert!(raw.success && optimized.success);
     assert_eq!(raw.outputs, optimized.outputs);
     assert_eq!(optimized.quadruples[0].op, "+0");
+    assert_eq!(optimized.optimization_report.original_instruction_count, 3);
+    assert_eq!(optimized.optimization_report.optimized_instruction_count, 3);
+    assert_eq!(optimized.optimization_report.changes.len(), 1);
+    assert_eq!(optimized.optimization_report.changes[0].locality, 101);
+    assert_eq!(optimized.object.words[0].word, 1_000_003);
+    assert_eq!(raw.object.words[0].word, 1_001_000_003);
+    assert_eq!(optimized.steps.last().unwrap().memory[101], 1_000_003);
 }

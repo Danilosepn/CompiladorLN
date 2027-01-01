@@ -14,16 +14,16 @@ El programa original inicializa `i`, `n`, la suma, el promedio, un temporal y la
 
 ## Ocho etapas del formato de máquina
 
-1. **Léxico:** reconoce localidades y valores enteros; los errores de token impiden fases posteriores.
-2. **Sintáctico:** exige filas de datos antes del delimitador, un delimitador exacto y filas de instrucción con signo, opcode y tres operandos de tres dígitos.
-3. **Semántico:** valida rangos de memoria, operaciones soportadas, la constante 000, localidades únicas y los operandos reservados para cero.
-4. **Intermedia:** convierte las instrucciones validadas a cuádruplas.
-5. **Optimización:** aplica identidades aritméticas locales sin cambiar direcciones.
-6. **Generación:** produce la representación de objeto de la VM a partir de las cuádruplas.
-7. **Ensamblado:** valida destinos de salto, caída secuencial y presencia de FIN (`+9`).
-8. **Ejecución:** ejecuta la VM y guarda estados de RAM para navegar paso a paso.
+1. **Preprocesamiento y DFA léxico:** separa comentarios, quita espacios del código, reconoce localidades/campos y registra transiciones del autómata. Errores de token impiden fases posteriores.
+2. **Sintáctico descendente:** aplica las producciones de dato, delimitador e instrucción; construye un árbol sintáctico y exige datos antes del delimitador y un opcode con tres operandos por instrucción.
+3. **Semántico:** valida rangos de memoria, operaciones soportadas, la constante 000, localidades únicas, los operandos reservados y el tipo de destino (dato o salto).
+4. **Representación intermedia:** transforma las instrucciones validadas en cuádruplas y muestra el IR.
+5. **Optimización de flujo:** identifica bloques básicos y sucesores; propaga constantes dentro de cada bloque (los valores iniciales de datos solo se conocen en el primero) y aplica identidades aritméticas seguras. Las ramas, I/O y accesos vectoriales cortan el análisis.
+6. **Generación de código objeto:** codifica cada cuádrupla como una palabra de máquina y conserva su localidad.
+7. **Ensamblado y verificación:** valida destinos de salto, caída secuencial y presencia de FIN (`+9`).
+8. **Ejecución paso a paso en RAM:** carga las palabras de objeto en la RAM de 1000 celdas, las decodifica desde memoria y guarda snapshots para navegar paso a paso.
 
-Las etapas se informan de forma incremental: si una falla, las posteriores se marcan como no ejecutadas. El servidor limita el cuerpo HTTP a 1 MiB y la VM informa un error en fase 8 si el programa intenta exceder 10.000 pasos.
+Las etapas se informan de forma incremental: si una falla, las posteriores se marcan como no ejecutadas. La UI muestra tokens, hasta 4.096 transiciones del AFD, árbol, validación, IR, informe de bloques/optimizaciones, objeto, verificaciones y traza de ejecución. La traza puede truncarse para inspección; el análisis completo continúa. El servidor limita el cuerpo HTTP a 1 MiB y la VM informa un error en fase 8 si el programa intenta exceder 10.000 pasos.
 
 ## Operaciones disponibles
 
@@ -31,4 +31,4 @@ Las etapas se informan de forma incremental: si una falla, las posteriores se ma
 
 ## Límites conocidos
 
-El traductor cubre la serialización de las filas del editor al formato de máquina documentado, no una gramática de alto nivel. La optimización solo realiza identidades locales, no optimizaciones globales. La interfaz ahora muestra la fuente generada por Rust; aún queda cotejar visualmente todos sus detalles con el documento de diseño y separar las observaciones no normativas del ISA cuando se revise el adjunto completo.
+El traductor cubre la serialización de las filas del editor al formato de máquina documentado, no una gramática de alto nivel. La optimización es conservadora y local: no elimina instrucciones ni realiza análisis global, y los accesos vectoriales/ramas son barreras. El análisis semántico aplica las reglas codificadas para el formato y el ISA descritos aquí; no pretende validar propiedades funcionales del algoritmo del usuario. La interfaz permite editar datos e instrucciones, insertar/borrar instrucciones, navegar por localidades y recorrer las fases y snapshots.

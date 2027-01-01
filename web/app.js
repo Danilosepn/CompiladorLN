@@ -105,11 +105,13 @@ async function runMachine(){
   document.getElementById('sourcePreview').textContent=result.source||'';
   document.getElementById('sourceStatus').textContent='Fuente traducida por Rust desde las filas de datos e instrucciones.';
   steps=result.steps||[];stepIndex=0;
-  renderData();renderInstructions();renderPhases(result.phases||[]);renderQuadruples(result.quadruples||[]);renderStep();
-  toast(result.success?'Ejecución válida':'Errores encontrados');
+  renderData();renderInstructions();renderPhases(result.phases||[],result);renderQuadruples(result.quadruples||[]);renderStep();
+  const firstError=(result.diagnostics||[]).find(d=>d.severity==='error');
+  const errorLocation=firstError&&firstError.locality!=null?` · loc. ${String(firstError.locality).padStart(3,'0')}`:'';
+  toast(result.success?'Ejecución válida':firstError?`Error en fase ${firstError.phase}${errorLocation}: ${firstError.message}`:'Errores encontrados');
  }catch(error){toast(`Error en la solicitud: ${error.message}`)}finally{button.disabled=false}
 }
-function renderPhases(phases){
+function renderPhases(phases,result){
  const tabs=document.getElementById('phaseTabs');
  const detail=document.getElementById('phaseDetail');
  if(!phases.length){tabs.innerHTML='';detail.textContent='No hay datos de fases.';return}
@@ -118,13 +120,52 @@ function renderPhases(phases){
   const p=phases[index];
   tabs.querySelectorAll('button').forEach((button,i)=>button.setAttribute('aria-selected',String(i===index)));
   const diags=(p.diagnostics||[]).map(d=>`<div class="diagnostic">[${escapeHtml(d.severity)}] ${d.locality==null?'':`loc. ${d.locality}: `}${escapeHtml(d.message)}</div>`).join('');
-  detail.innerHTML=`<strong>Fase ${p.number}: ${escapeHtml(p.name)}</strong><p>${escapeHtml(p.summary)}</p><p>Estado: ${p.success?'Correcta':'Con errores'}</p>${diags||'<p>Sin diagnósticos.</p>'}`;
+  const details=(p.details||[]).length?`<pre class="phase-details">${escapeHtml(p.details.join('\n'))}</pre>`:'';
+  detail.innerHTML=`<strong>Fase ${p.number}: ${escapeHtml(p.name)}</strong><p>${escapeHtml(p.summary)}</p><p>Estado: ${p.success?'Correcta':'Con errores'}</p>${diags||'<p>Sin diagnósticos.</p>'}${details}${renderPhaseArtifact(p.number,result)}`;
  };
  tabs.querySelectorAll('button').forEach((button,index)=>button.addEventListener('click',()=>select(index)));
  select(0);
 }
+function renderPhaseArtifact(phase,result){
+ if(phase===1){
+  const lines=(result.preprocessed_lines||[]).map(line=>`${String(line.line).padStart(3,'0')}: ${line.code}${line.comment?` ; ${line.comment}`:''}`);
+  const tokens=(result.tokens||[]).map(token=>`${token.kind} ${JSON.stringify(token.lexeme)} @ ${token.line}:${token.column}`);
+  const trace=result.dfa_trace||{steps:[],total_steps:0,truncated:false};
+  const transitions=(trace.steps||[]).map(step=>`${step.line}:${step.column} ${JSON.stringify(step.character)} ${step.from_state} → ${step.to_state}${step.emitted_token?` · ${step.emitted_token}`:''}`);
+  if(trace.truncated)transitions.push(`… traza truncada; pasos totales: ${trace.total_steps}`);
+  return `<details class="phase-artifact"><summary>Preprocesador, tokens y AFD (${trace.total_steps} transiciones)</summary><pre>${escapeHtml(['Líneas:',...lines,'','Tokens:',...tokens,'','Transiciones DFA:',...transitions].join('\n'))}</pre></details>`;
+ }
+ if(phase===2){
+  return `<details class="phase-artifact"><summary>Árbol sintáctico generado</summary><pre>${escapeHtml(JSON.stringify(result.parse_tree||{},null,2))}</pre></details>`;
+ }
+ if(phase===3){
+  return `<details class="phase-artifact"><summary>Informe de validación semántica</summary><pre>${escapeHtml(JSON.stringify(result.semantic_report||{},null,2))}</pre></details>`;
+ }
+ if(phase===4){
+  return `<details class="phase-artifact"><summary>Representación intermedia</summary><pre>${escapeHtml(formatQuadruples(result.unoptimized_quadruples||[]))}</pre></details>`;
+ }
+ if(phase===5){
+  const report=JSON.stringify(result.optimization_report||{},null,2);
+  return `<details class="phase-artifact"><summary>Bloques, barreras y transformaciones</summary><pre>${escapeHtml(`${report}\n\nIR optimizado:\n${formatQuadruples(result.quadruples||[])}`)}</pre></details>`;
+ }
+ if(phase===6){
+  const object=result.object||{};
+  const words=(object.words||[]).map(word=>`${String(word.locality).padStart(3,'0')}: ${word.word}`);
+  return `<details class="phase-artifact"><summary>Palabras de objeto (${words.length})</summary><pre>${escapeHtml(words.join('\n')||'Objeto no generado.')}</pre></details>`;
+ }
+ if(phase===7){
+  return `<details class="phase-artifact"><summary>Verificaciones de ensamblado</summary><pre>${escapeHtml((result.phases?.[6]?.details||[]).join('\n'))}</pre></details>`;
+ }
+ if(phase===8){
+  return `<details class="phase-artifact"><summary>Traza de ejecución</summary><pre>${escapeHtml((result.phases?.[7]?.details||[]).join('\n'))}</pre></details>`;
+ }
+ return '';
+}
+function formatQuadruples(quads){
+ return quads.map(q=>`${String(q.locality).padStart(3,'0')} ${q.op} ${String(q.first).padStart(3,'0')} ${String(q.second).padStart(3,'0')} ${String(q.result).padStart(3,'0')}`).join('\n')||'Sin cuádruplas.';
+}
 function renderQuadruples(quads){
- document.getElementById('quadruples').textContent=quads.map(q=>`${String(q.locality).padStart(3,'0')} ${q.op} ${String(q.first).padStart(3,'0')} ${String(q.second).padStart(3,'0')} ${String(q.result).padStart(3,'0')}`).join('\n')||'Sin cuádruplas';
+ document.getElementById('quadruples').textContent=formatQuadruples(quads);
 }
 function renderStep(){
  if(!steps.length){document.getElementById('execution').innerHTML='Sin ejecución.';return}
@@ -134,7 +175,8 @@ function renderStep(){
  const currentRow=instructionRows.querySelector(`[data-locality="${step.locality}"]`);
  if(currentRow)currentRow.classList.add('ram-highlight');
  const ramRows=step.memory.slice(0,101).map((value,locality)=>`<tr><td>${String(locality).padStart(3,'0')}</td><td>${value}</td></tr>`).join('');
- document.getElementById('execution').innerHTML=`<h3>Paso ${stepIndex+1} de ${steps.length}: ${escapeHtml(step.message)}</h3><strong>RAM de datos y delimitador · 000–100</strong><table><thead><tr><th>Localidad</th><th>Valor</th></tr></thead><tbody>${ramRows}</tbody></table><div class="output"><strong>Salida:</strong> ${step.output.length?step.output.join(', '):'—'}</div>`;
+ const codeRows=step.memory.slice(101).map((value,index)=>({locality:index+101,value})).filter(row=>row.value!==0).map(row=>`<tr><td>${String(row.locality).padStart(3,'0')}</td><td>${row.value}</td></tr>`).join('');
+ document.getElementById('execution').innerHTML=`<h3>Paso ${stepIndex+1} de ${steps.length}: ${escapeHtml(step.message)}</h3><strong>RAM de datos y delimitador · 000–100</strong><table><thead><tr><th>Localidad</th><th>Valor</th></tr></thead><tbody>${ramRows}</tbody></table><strong>RAM de instrucciones · objeto codificado</strong><table><thead><tr><th>Localidad</th><th>Palabra</th></tr></thead><tbody>${codeRows}</tbody></table><div class="output"><strong>Salida:</strong> ${step.output.length?step.output.join(', '):'—'}</div>`;
 }
 function markSourceDirty(){
  document.getElementById('sourceStatus').textContent='Las tablas cambiaron; vuelve a compilar para actualizar la fuente.';
