@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 mod frontend;
 
@@ -9,6 +9,8 @@ pub use frontend::{DfaTrace, DfaTransition, MachineToken, ParseNode, Preprocesse
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Quadruple {
     pub locality: usize,
+    #[serde(default)]
+    pub source_locality: usize,
     pub op: String,
     pub first: usize,
     pub second: usize,
@@ -81,7 +83,9 @@ pub struct OptimizationReport {
     pub original_instruction_count: usize,
     pub optimized_instruction_count: usize,
     pub blocks: Vec<BasicBlockReport>,
+    pub optimized_blocks: Vec<BasicBlockReport>,
     pub changes: Vec<OptimizationChange>,
+    pub removed_localities: Vec<usize>,
     pub vector_barriers: Vec<usize>,
 }
 
@@ -89,6 +93,7 @@ pub struct OptimizationReport {
 pub struct RamStep {
     pub pc: usize,
     pub locality: usize,
+    pub source_locality: usize,
     pub quad: Quadruple,
     pub memory: Vec<i64>,
     pub output: Vec<i64>,
@@ -107,6 +112,7 @@ pub struct ObjectData {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ObjectWord {
     pub locality: usize,
+    pub source_locality: usize,
     pub word: i64,
 }
 
@@ -141,6 +147,8 @@ pub struct MachineRequest {
     #[serde(default)]
     pub instructions: Vec<InstructionCell>,
     #[serde(default)]
+    pub comments: Vec<String>,
+    #[serde(default)]
     pub inputs: Vec<i64>,
     #[serde(default)]
     pub optimize: bool,
@@ -150,8 +158,11 @@ pub fn run_machine(request: &MachineRequest) -> MachineResponse {
     let mut diagnostics = Vec::new();
     let source = if let Some(source) = &request.source {
         source.clone()
-    } else if !request.data.is_empty() || !request.instructions.is_empty() {
-        source_from_tables(&request.data, &request.instructions)
+    } else if !request.data.is_empty()
+        || !request.instructions.is_empty()
+        || !request.comments.is_empty()
+    {
+        source_from_tables(&request.data, &request.instructions, &request.comments)
     } else {
         String::new()
     };
@@ -189,6 +200,7 @@ pub fn run_machine(request: &MachineRequest) -> MachineResponse {
             .iter()
             .map(|instruction| Quadruple {
                 locality: instruction.locality,
+                source_locality: instruction.locality,
                 op: instruction.op.clone(),
                 first: instruction.first,
                 second: instruction.second,
@@ -239,11 +251,18 @@ pub fn run_machine(request: &MachineRequest) -> MachineResponse {
     };
     let decoded_object_succeeded =
         codegen_succeeded && object_instructions.len() == object.words.len();
-    let assembly_details = if decoded_object_succeeded {
-        assemble(&object_instructions, &mut diagnostics)
+    let mut assembly_details = if decoded_object_succeeded {
+        assemble(&object_instructions, &data, &mut diagnostics)
     } else {
         Vec::new()
     };
+    if request.optimize && semantic_succeeded {
+        assembly_details.extend(verify_source_flow(
+            &unoptimized_quadruples,
+            &data,
+            &mut diagnostics,
+        ));
+    }
     let assembly_succeeded = decoded_object_succeeded && !phase_has_errors(&diagnostics, 7);
 
     let mut memory = vec![0i64; 1000];
@@ -259,7 +278,13 @@ pub fn run_machine(request: &MachineRequest) -> MachineResponse {
 
     let execution_attempted = assembly_succeeded && !phase_has_errors(&diagnostics, 6);
     let (outputs, steps) = if execution_attempted {
-        execute(&memory, &request.inputs, &mut diagnostics)
+        execute(
+            &memory,
+            &object.words,
+            object.entry,
+            &request.inputs,
+            &mut diagnostics,
+        )
     } else {
         (Vec::new(), Vec::new())
     };
@@ -513,23 +538,31 @@ pub fn prescribed_instructions() -> Vec<InstructionCell> {
     ]
 }
 
-fn source_from_tables(data: &[DataCell], instructions: &[InstructionCell]) -> String {
+fn source_from_tables(
+    data: &[DataCell],
+    instructions: &[InstructionCell],
+    comments: &[String],
+) -> String {
     let mut data = data.to_vec();
     let mut instructions = instructions.to_vec();
     data.sort_by_key(|cell| cell.locality);
     instructions.sort_by_key(|instruction| instruction.locality);
 
-    let mut lines = data
+    let mut lines = comments
         .iter()
-        .map(|cell| {
-            format!(
-                "{:03} {}{}",
-                cell.locality,
-                cell.value,
-                format_source_comment(&cell.comment)
-            )
-        })
+        .flat_map(|comment| comment.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("# {line}"))
         .collect::<Vec<_>>();
+    lines.extend(data.iter().map(|cell| {
+        format!(
+            "{:03} {}{}",
+            cell.locality,
+            cell.value,
+            format_source_comment(&cell.comment)
+        )
+    }));
     lines.push("100 -9 999 999 999".into());
     lines.extend(instructions.iter().map(|instruction| {
         let op = instruction.op.split_whitespace().collect::<String>();
@@ -738,28 +771,12 @@ fn validate(
     }
 }
 
-fn assemble(instructions: &[Quadruple], diagnostics: &mut Vec<MachineDiagnostic>) -> Vec<String> {
-    let code_addresses: HashMap<usize, ()> =
-        instructions.iter().map(|i| (i.locality, ())).collect();
-    let mut details = Vec::new();
-    for instruction in instructions
-        .iter()
-        .filter(|i| matches!(i.op.as_str(), "+4" | "-4" | "+5" | "-5" | "+7"))
-    {
-        if !code_addresses.contains_key(&instruction.result) {
-            diagnostics.push(MachineDiagnostic {
-                phase: 7,
-                severity: "error".into(),
-                message: "El destino de salto no contiene una instrucción".into(),
-                locality: Some(instruction.locality),
-            });
-        } else {
-            details.push(format!(
-                "{:03}: destino de salto {:03} existe",
-                instruction.locality, instruction.result
-            ));
-        }
-    }
+fn assemble(
+    instructions: &[Quadruple],
+    data: &[DataCell],
+    diagnostics: &mut Vec<MachineDiagnostic>,
+) -> Vec<String> {
+    let mut details = verify_source_flow(instructions, data, diagnostics);
     if !instructions
         .iter()
         .any(|instruction| instruction.op == "+9")
@@ -778,9 +795,56 @@ fn assemble(instructions: &[Quadruple], diagnostics: &mut Vec<MachineDiagnostic>
             .unwrap_or_default();
         details.push(format!("FIN (+9) presente en localidad {fin:03}"));
     }
-    for instruction in instructions.iter().filter(|i| i.op != "+9") {
+    details
+}
+
+fn verify_source_flow(
+    instructions: &[Quadruple],
+    data: &[DataCell],
+    diagnostics: &mut Vec<MachineDiagnostic>,
+) -> Vec<String> {
+    let addresses = instructions
+        .iter()
+        .enumerate()
+        .map(|(index, instruction)| (instruction.locality, index))
+        .collect::<HashMap<_, _>>();
+    let localities = instructions
+        .iter()
+        .map(|instruction| instruction.locality)
+        .collect::<BTreeSet<_>>();
+    let branch_outcomes = analyze_branch_outcomes(
+        instructions,
+        data,
+        instructions.first().map(|instruction| instruction.locality),
+    );
+    let reachable = reachable_instructions(instructions, &localities, &branch_outcomes);
+    let mut details = Vec::new();
+
+    for instruction in instructions
+        .iter()
+        .filter(|instruction| is_branch(&instruction.op))
+    {
+        if !addresses.contains_key(&instruction.result) {
+            diagnostics.push(MachineDiagnostic {
+                phase: 7,
+                severity: "error".into(),
+                message: "El destino de salto no contiene una instrucción".into(),
+                locality: Some(instruction.source_locality),
+            });
+        } else {
+            details.push(format!(
+                "{:03}: destino de salto {:03} existe",
+                instruction.source_locality, instruction.result
+            ));
+        }
+    }
+
+    for (index, instruction) in instructions.iter().enumerate() {
+        if !reachable[index] || instruction.op == "+9" {
+            continue;
+        }
         let next = instruction.locality + 1;
-        if !code_addresses.contains_key(&next) {
+        if !addresses.contains_key(&next) {
             diagnostics.push(MachineDiagnostic {
                 phase: 7,
                 severity: "error".into(),
@@ -788,12 +852,12 @@ fn assemble(instructions: &[Quadruple], diagnostics: &mut Vec<MachineDiagnostic>
                     "La ejecución secuencial requiere una instrucción en la localidad {:03}",
                     next
                 ),
-                locality: Some(instruction.locality),
+                locality: Some(instruction.source_locality),
             });
         } else {
             details.push(format!(
                 "{:03}: caída secuencial a {:03} disponible",
-                instruction.locality, next
+                instruction.source_locality, next
             ));
         }
     }
@@ -819,9 +883,16 @@ fn optimize(
     };
     let mut optimized = quads.to_vec();
     if !enabled {
+        report.optimized_blocks = build_basic_blocks(&optimized);
         return (optimized, report);
     }
 
+    let initial_entry = quads.first().map(|quad| quad.source_locality);
+    let has_back_edge_to_entry = initial_entry.is_some_and(|entry| {
+        quads
+            .iter()
+            .any(|quad| is_branch(&quad.op) && quad.result == entry)
+    });
     let locality_indices = quads
         .iter()
         .enumerate()
@@ -829,7 +900,7 @@ fn optimize(
         .collect::<HashMap<_, _>>();
     for (block_index, block) in report.blocks.iter().enumerate() {
         let mut known = [None; 100];
-        if block_index == 0 {
+        if block_index == 0 && !has_back_edge_to_entry {
             known.fill(Some(0));
             for cell in data {
                 if cell.locality < known.len() {
@@ -977,7 +1048,500 @@ fn optimize(
             }
         }
     }
+
+    let original_localities = quads
+        .iter()
+        .map(|quad| quad.source_locality)
+        .collect::<BTreeSet<_>>();
+    let original_by_locality = quads
+        .iter()
+        .map(|quad| (quad.source_locality, quad.clone()))
+        .collect::<HashMap<_, _>>();
+    let local_change_reasons = report
+        .changes
+        .iter()
+        .map(|change| (change.locality, change.reason.clone()))
+        .collect::<HashMap<_, _>>();
+    let mut removed_reasons = BTreeMap::<usize, String>::new();
+
+    loop {
+        let branch_outcomes = analyze_branch_outcomes(&optimized, data, initial_entry);
+        let reachable = reachable_instructions(&optimized, &original_localities, &branch_outcomes);
+        let mut removed_this_pass = BTreeMap::<usize, String>::new();
+        for (index, quad) in optimized.iter().enumerate() {
+            if !reachable[index] {
+                removed_this_pass.insert(quad.source_locality, "código inalcanzable".into());
+            } else if branch_outcomes.get(&quad.source_locality) == Some(&false)
+                && matches!(quad.op.as_str(), "+4" | "-4" | "+5" | "-5")
+            {
+                removed_this_pass.insert(
+                    quad.source_locality,
+                    "salto constante falso; continúa por caída secuencial".into(),
+                );
+            }
+        }
+        if !removed_this_pass.is_empty() {
+            for (locality, reason) in removed_this_pass {
+                removed_reasons.insert(locality, reason);
+            }
+            optimized.retain(|quad| !removed_reasons.contains_key(&quad.source_locality));
+            continue;
+        }
+
+        let known_before = known_values_before(&optimized, data, initial_entry);
+        let live_out = calculate_live_out(
+            &optimized,
+            &original_localities,
+            &branch_outcomes,
+            &reachable,
+        );
+        let mut dead_assignments = Vec::new();
+        for (index, quad) in optimized.iter().enumerate() {
+            let Some(destination) = assignment_destination(quad) else {
+                continue;
+            };
+            if live_out[index][destination] {
+                continue;
+            }
+            if assignment_is_nontrapping(quad, &known_before[index]) {
+                dead_assignments.push(quad.source_locality);
+            }
+        }
+        if dead_assignments.is_empty() {
+            break;
+        }
+        for locality in dead_assignments {
+            removed_reasons.insert(
+                locality,
+                "asignación muerta; resultado no usado y sin efecto observable".into(),
+            );
+        }
+        optimized.retain(|quad| !removed_reasons.contains_key(&quad.source_locality));
+    }
+
+    let retained_by_source = optimized
+        .iter()
+        .map(|quad| (quad.source_locality, quad.clone()))
+        .collect::<HashMap<_, _>>();
+    let compact_addresses = optimized
+        .iter()
+        .enumerate()
+        .map(|(index, quad)| (quad.source_locality, 101 + index))
+        .collect::<HashMap<_, _>>();
+    let mut relocation_changes = HashMap::<usize, String>::new();
+    for quad in &mut optimized {
+        let source_locality = quad.source_locality;
+        let original_locality = quad.locality;
+        let original_target = is_branch(&quad.op).then_some(quad.result);
+        if let Some(target) = original_target {
+            let relocated_target = compact_addresses.get(&target).copied().or_else(|| {
+                original_localities
+                    .range(target..)
+                    .find_map(|candidate| compact_addresses.get(candidate).copied())
+            });
+            if let Some(target) = relocated_target {
+                if quad.result != target {
+                    quad.result = target;
+                    relocation_changes.insert(
+                        source_locality,
+                        "destino de salto reubicado tras compactar el código".into(),
+                    );
+                }
+            }
+        }
+        quad.locality = compact_addresses[&source_locality];
+        if original_locality != quad.locality && !relocation_changes.contains_key(&source_locality)
+        {
+            relocation_changes.insert(
+                source_locality,
+                "instrucción reubicada tras eliminar código".into(),
+            );
+        }
+    }
+
+    let mut changes = BTreeMap::<usize, OptimizationChange>::new();
+    for (locality, reason) in local_change_reasons {
+        if removed_reasons.contains_key(&locality) {
+            continue;
+        }
+        if let (Some(original), Some(final_quad)) = (
+            original_by_locality.get(&locality),
+            retained_by_source.get(&locality),
+        ) {
+            let mut final_quad = final_quad.clone();
+            if let Some(relocated) = optimized
+                .iter()
+                .find(|quad| quad.source_locality == locality)
+            {
+                final_quad = relocated.clone();
+            }
+            changes.insert(
+                locality,
+                OptimizationChange {
+                    locality,
+                    before: format_quadruple(original),
+                    after: format_quadruple(&final_quad),
+                    reason,
+                },
+            );
+        }
+    }
+    for (locality, reason) in &removed_reasons {
+        if let Some(original) = original_by_locality.get(locality) {
+            changes.insert(
+                *locality,
+                OptimizationChange {
+                    locality: *locality,
+                    before: format_quadruple(original),
+                    after: "— eliminada".into(),
+                    reason: reason.clone(),
+                },
+            );
+        }
+    }
+    for (locality, reason) in relocation_changes {
+        if changes.contains_key(&locality) {
+            continue;
+        }
+        if let (Some(original), Some(final_quad)) = (
+            original_by_locality.get(&locality),
+            optimized
+                .iter()
+                .find(|quad| quad.source_locality == locality),
+        ) {
+            changes.insert(
+                locality,
+                OptimizationChange {
+                    locality,
+                    before: format_quadruple(original),
+                    after: format_quadruple(final_quad),
+                    reason,
+                },
+            );
+        }
+    }
+    report.changes = changes.into_values().collect();
+    report.removed_localities = removed_reasons.into_keys().collect();
+    report.optimized_instruction_count = optimized.len();
+    report.optimized_blocks = build_basic_blocks(&optimized);
     (optimized, report)
+}
+
+fn is_branch(op: &str) -> bool {
+    matches!(op, "+4" | "-4" | "+5" | "-5" | "+7")
+}
+
+fn assignment_destination(quad: &Quadruple) -> Option<usize> {
+    matches!(
+        quad.op.as_str(),
+        "+0" | "+1" | "+2" | "+3" | "-1" | "-2" | "-3"
+    )
+    .then_some(quad.result)
+}
+
+fn instruction_use_def(quad: &Quadruple) -> ([bool; 100], Option<usize>) {
+    let mut uses = [false; 100];
+    let mut read = |locality: usize| {
+        if locality < uses.len() {
+            uses[locality] = true;
+        }
+    };
+    match quad.op.as_str() {
+        "+0" | "+3" | "-3" => read(quad.first),
+        "+1" | "+2" | "-1" | "-2" | "+4" | "-4" | "+5" | "-5" => {
+            read(quad.first);
+            read(quad.second);
+        }
+        "+6" => {
+            read(quad.second);
+            read(quad.result);
+        }
+        "-6" => read(quad.second),
+        "+7" => {
+            read(quad.first);
+            read(quad.second);
+        }
+        "-8" => read(quad.first),
+        _ => {}
+    }
+    let definition = match quad.op.as_str() {
+        "+0" | "+1" | "+2" | "+3" | "-1" | "-2" | "-3" | "-6" | "+8" => Some(quad.result),
+        "+7" => Some(quad.first),
+        _ => None,
+    }
+    .filter(|locality| *locality < 100);
+    (uses, definition)
+}
+
+fn eval_known_result(quad: &Quadruple, known: &[Option<i64>; 100]) -> Option<i64> {
+    let first = known.get(quad.first).copied().flatten();
+    let second = known.get(quad.second).copied().flatten();
+    match quad.op.as_str() {
+        "+0" => first,
+        "+1" => first.zip(second).and_then(|(a, b)| a.checked_add(b)),
+        "+2" => first.zip(second).and_then(|(a, b)| a.checked_mul(b)),
+        "+3" => first.and_then(|value| value.checked_mul(value)),
+        "-1" => first.zip(second).and_then(|(a, b)| a.checked_sub(b)),
+        "-2" => first
+            .zip(second)
+            .and_then(|(a, b)| (b != 0).then(|| a.checked_div(b)).flatten()),
+        "-3" => first.and_then(|value| (value >= 0).then(|| integer_sqrt(value as u64) as i64)),
+        _ => None,
+    }
+}
+
+fn known_values_before(
+    quads: &[Quadruple],
+    data: &[DataCell],
+    initial_entry: Option<usize>,
+) -> Vec<[Option<i64>; 100]> {
+    let blocks = build_basic_blocks(quads);
+    let locality_indices = quads
+        .iter()
+        .enumerate()
+        .map(|(index, quad)| (quad.locality, index))
+        .collect::<HashMap<_, _>>();
+    let has_back_edge_to_entry = initial_entry.is_some_and(|entry| {
+        quads
+            .iter()
+            .any(|quad| is_branch(&quad.op) && quad.result == entry)
+    });
+    let mut before = vec![[None; 100]; quads.len()];
+    for (block_index, block) in blocks.iter().enumerate() {
+        let Some(start) = locality_indices.get(&block.start).copied() else {
+            continue;
+        };
+        let Some(end) = locality_indices.get(&block.end).copied() else {
+            continue;
+        };
+        let mut known = [None; 100];
+        known[0] = Some(0);
+        if block_index == 0 && !has_back_edge_to_entry {
+            known.fill(Some(0));
+            for cell in data {
+                if cell.locality < known.len() {
+                    known[cell.locality] = Some(cell.value);
+                }
+            }
+        }
+        for index in start..=end {
+            before[index] = known;
+            let quad = &quads[index];
+            let result = eval_known_result(quad, &known);
+            if matches!(
+                quad.op.as_str(),
+                "+6" | "-6" | "+7" | "+4" | "-4" | "+5" | "-5"
+            ) {
+                known.fill(None);
+                known[0] = Some(0);
+            } else if quad.op == "+8" {
+                if quad.result < known.len() {
+                    known[quad.result] = None;
+                }
+            } else if let Some(destination) = assignment_destination(quad) {
+                known[destination] = result;
+            }
+        }
+    }
+    before
+}
+
+fn analyze_branch_outcomes(
+    quads: &[Quadruple],
+    data: &[DataCell],
+    initial_entry: Option<usize>,
+) -> HashMap<usize, bool> {
+    let known_before = known_values_before(quads, data, initial_entry);
+    let mut outcomes = HashMap::new();
+    for (index, quad) in quads
+        .iter()
+        .enumerate()
+        .filter(|(_, quad)| is_branch(&quad.op))
+    {
+        let known = &known_before[index];
+        let first = known.get(quad.first).copied().flatten();
+        let second = known.get(quad.second).copied().flatten();
+        let outcome = match (quad.op.as_str(), first, second) {
+            ("+4", Some(a), Some(b)) => Some(a == b),
+            ("-4", Some(a), Some(b)) => Some(a != b),
+            ("+5", Some(a), Some(b)) => Some(a >= b),
+            ("-5", Some(a), Some(b)) => Some(a <= b),
+            ("+7", Some(i), Some(n)) => i.checked_add(1).map(|next| next < n),
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            outcomes.insert(quad.source_locality, outcome);
+        }
+    }
+    outcomes
+}
+
+fn resolve_active_index(
+    target: usize,
+    quads: &[Quadruple],
+    original_localities: &BTreeSet<usize>,
+    indices: &HashMap<usize, usize>,
+) -> Option<usize> {
+    indices.get(&target).copied().or_else(|| {
+        original_localities
+            .contains(&target)
+            .then(|| quads.iter().position(|quad| quad.locality > target))
+            .flatten()
+    })
+}
+
+fn instruction_successors(
+    index: usize,
+    quads: &[Quadruple],
+    original_localities: &BTreeSet<usize>,
+    indices: &HashMap<usize, usize>,
+    branch_outcomes: &HashMap<usize, bool>,
+) -> Vec<usize> {
+    let quad = &quads[index];
+    if quad.op == "+9" {
+        return Vec::new();
+    }
+    let mut successors = Vec::with_capacity(2);
+    let mut add = |target: usize| {
+        if let Some(next) = resolve_active_index(target, quads, original_localities, indices) {
+            if !successors.contains(&next) {
+                successors.push(next);
+            }
+        }
+    };
+    let fallthrough = quad.locality + 1;
+    if is_branch(&quad.op) {
+        match branch_outcomes.get(&quad.source_locality) {
+            Some(true) => add(quad.result),
+            Some(false) => add(fallthrough),
+            None => {
+                add(quad.result);
+                add(fallthrough);
+            }
+        }
+    } else {
+        add(fallthrough);
+    }
+    successors
+}
+
+fn reachable_instructions(
+    quads: &[Quadruple],
+    original_localities: &BTreeSet<usize>,
+    branch_outcomes: &HashMap<usize, bool>,
+) -> Vec<bool> {
+    let indices = quads
+        .iter()
+        .enumerate()
+        .map(|(index, quad)| (quad.locality, index))
+        .collect::<HashMap<_, _>>();
+    let mut reachable = vec![false; quads.len()];
+    let Some(entry) = original_localities.first().copied() else {
+        return reachable;
+    };
+    let Some(entry_index) = resolve_active_index(entry, quads, original_localities, &indices)
+    else {
+        return reachable;
+    };
+    let mut pending = VecDeque::from([entry_index]);
+    while let Some(index) = pending.pop_front() {
+        if reachable[index] {
+            continue;
+        }
+        reachable[index] = true;
+        pending.extend(instruction_successors(
+            index,
+            quads,
+            original_localities,
+            &indices,
+            branch_outcomes,
+        ));
+    }
+    reachable
+}
+
+fn calculate_live_out(
+    quads: &[Quadruple],
+    original_localities: &BTreeSet<usize>,
+    branch_outcomes: &HashMap<usize, bool>,
+    reachable: &[bool],
+) -> Vec<[bool; 100]> {
+    let indices = quads
+        .iter()
+        .enumerate()
+        .map(|(index, quad)| (quad.locality, index))
+        .collect::<HashMap<_, _>>();
+    let mut live_in = vec![[false; 100]; quads.len()];
+    let mut live_out = vec![[false; 100]; quads.len()];
+    loop {
+        let mut changed = false;
+        for index in (0..quads.len()).rev() {
+            if !reachable[index] {
+                continue;
+            }
+            let mut out = [false; 100];
+            for successor in
+                instruction_successors(index, quads, original_localities, &indices, branch_outcomes)
+            {
+                if reachable[successor] {
+                    for locality in 0..100 {
+                        out[locality] |= live_in[successor][locality];
+                    }
+                }
+            }
+            let (uses, definition) = instruction_use_def(&quads[index]);
+            let mut input = out;
+            if let Some(definition) = definition {
+                input[definition] = false;
+            }
+            for locality in 0..100 {
+                input[locality] |= uses[locality];
+            }
+            if out != live_out[index] || input != live_in[index] {
+                live_out[index] = out;
+                live_in[index] = input;
+                changed = true;
+            }
+        }
+        if !changed {
+            return live_out;
+        }
+    }
+}
+
+fn assignment_is_nontrapping(quad: &Quadruple, known: &[Option<i64>; 100]) -> bool {
+    let first = known.get(quad.first).copied().flatten();
+    let second = known.get(quad.second).copied().flatten();
+    match quad.op.as_str() {
+        "+0" => true,
+        "+1" => {
+            second == Some(0)
+                || first
+                    .zip(second)
+                    .is_some_and(|(a, b)| a.checked_add(b).is_some())
+        }
+        "+2" => {
+            first == Some(0)
+                || second == Some(0)
+                || first
+                    .zip(second)
+                    .is_some_and(|(a, b)| a.checked_mul(b).is_some())
+        }
+        "+3" => first.is_some_and(|value| value.checked_mul(value).is_some()),
+        "-1" => {
+            second == Some(0)
+                || first
+                    .zip(second)
+                    .is_some_and(|(a, b)| a.checked_sub(b).is_some())
+        }
+        "-2" => second.is_some_and(|denominator| {
+            denominator != 0
+                && (denominator == 1
+                    || first.is_some_and(|numerator| numerator.checked_div(denominator).is_some()))
+        }),
+        "-3" => first.is_some_and(|value| value >= 0),
+        _ => false,
+    }
 }
 
 fn build_basic_blocks(quads: &[Quadruple]) -> Vec<BasicBlockReport> {
@@ -1043,6 +1607,7 @@ fn generate_object(quads: &[Quadruple]) -> ObjectData {
         .iter()
         .map(|quad| ObjectWord {
             locality: quad.locality,
+            source_locality: quad.source_locality,
             word: encode_quadruple(quad),
         })
         .collect::<Vec<_>>();
@@ -1081,11 +1646,21 @@ fn encode_quadruple(quad: &Quadruple) -> i64 {
 fn decode_object_words(words: &[ObjectWord]) -> Result<Vec<Quadruple>, String> {
     words
         .iter()
-        .map(|object_word| decode_object_word(object_word.locality, object_word.word))
+        .map(|object_word| {
+            decode_object_word(
+                object_word.locality,
+                object_word.source_locality,
+                object_word.word,
+            )
+        })
         .collect()
 }
 
-fn decode_object_word(locality: usize, word: i64) -> Result<Quadruple, String> {
+fn decode_object_word(
+    locality: usize,
+    source_locality: usize,
+    word: i64,
+) -> Result<Quadruple, String> {
     let magnitude = word
         .checked_abs()
         .ok_or_else(|| format!("Palabra objeto no representable en localidad {locality:03}"))?;
@@ -1112,6 +1687,7 @@ fn decode_object_word(locality: usize, word: i64) -> Result<Quadruple, String> {
     }
     Ok(Quadruple {
         locality,
+        source_locality,
         op,
         first: first as usize,
         second: second as usize,
@@ -1136,6 +1712,8 @@ fn vector_address(base: usize, index: i64) -> Option<usize> {
 
 fn execute(
     memory: &[i64],
+    object_words: &[ObjectWord],
+    entry: usize,
     inputs: &[i64],
     diagnostics: &mut Vec<MachineDiagnostic>,
 ) -> (Vec<i64>, Vec<RamStep>) {
@@ -1147,7 +1725,11 @@ fn execute(
     let mut input_index = 0usize;
     let mut guard = 0usize;
     let mut finished = false;
-    let mut locality = 101usize;
+    let source_localities = object_words
+        .iter()
+        .map(|word| (word.locality, word.source_locality))
+        .collect::<HashMap<_, _>>();
+    let mut locality = entry;
 
     loop {
         if guard >= MAX_EXECUTION_STEPS {
@@ -1168,7 +1750,11 @@ fn execute(
             });
             break;
         };
-        let quad = match decode_object_word(locality, encoded_word) {
+        let source_locality = source_localities
+            .get(&locality)
+            .copied()
+            .unwrap_or(locality);
+        let quad = match decode_object_word(locality, source_locality, encoded_word) {
             Ok(quad) => quad,
             Err(message) => {
                 diagnostics.push(MachineDiagnostic {
@@ -1366,6 +1952,7 @@ fn execute(
                 steps.push(RamStep {
                     pc: pc + 1,
                     locality,
+                    source_locality,
                     quad: quad.clone(),
                     memory: ram.clone(),
                     output: outputs.clone(),
@@ -1421,6 +2008,7 @@ fn execute(
         steps.push(RamStep {
             pc,
             locality: quad.locality,
+            source_locality: quad.source_locality,
             quad: quad.clone(),
             memory: ram.clone(),
             output: outputs.clone(),

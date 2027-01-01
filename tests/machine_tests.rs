@@ -13,6 +13,7 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             source: Some(exercise_source().into()),
             data: Vec::new(),
             instructions: Vec::new(),
+            comments: Vec::new(),
             inputs: vec![3, 4, -6, 8],
             optimize,
         });
@@ -26,24 +27,48 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             .all(|step| step.locality == step.quad.locality));
         assert_eq!(response.object.memory_size, 1000);
         assert_eq!(response.object.entry, 101);
-        assert_eq!(response.object.words.len(), 19);
-        assert_eq!(response.object.words[0].word, 1);
-        assert_eq!(response.object.words[9].word, -1_000_005_005);
-        assert_eq!(response.object.words[10].word, 6_006_001_005);
-        assert_eq!(response.object.words[17].word, -8_004_000_000);
-        assert_eq!(response.object.words[18].word, 9_000_000_000);
+        assert_eq!(
+            response.object.words.len(),
+            response.optimization_report.optimized_instruction_count
+        );
+        if optimize {
+            assert!(response
+                .optimization_report
+                .removed_localities
+                .contains(&104));
+        } else {
+            assert_eq!(response.object.words.len(), 19);
+        }
+        for (locality, word) in [
+            (101, 1),
+            (110, -1_000_005_005),
+            (111, 6_006_001_005),
+            (118, -8_004_000_000),
+            (119, 9_000_000_000),
+        ] {
+            assert_eq!(
+                response
+                    .object
+                    .words
+                    .iter()
+                    .find(|word_entry| word_entry.source_locality == locality)
+                    .unwrap()
+                    .word,
+                word
+            );
+        }
         assert_eq!(response.optimization_report.vector_barriers, vec![111, 114]);
         assert!(!response.optimization_report.blocks.is_empty());
         for locality in [109, 111, 112, 114, 116] {
             let original = response
                 .unoptimized_quadruples
                 .iter()
-                .find(|quad| quad.locality == locality)
+                .find(|quad| quad.source_locality == locality)
                 .unwrap();
             let optimized = response
                 .quadruples
                 .iter()
-                .find(|quad| quad.locality == locality)
+                .find(|quad| quad.source_locality == locality)
                 .unwrap();
             assert_eq!(original.op, optimized.op, "loc. {locality}");
         }
@@ -53,7 +78,14 @@ fn vector_resultado_6_con_y_sin_optimizacion() {
             assert_eq!(step.memory[7], 4);
             assert_eq!(step.memory[8], 6);
             assert_eq!(step.memory[9], 8);
-            assert_eq!(step.memory[119], 9_000_000_000);
+            let fin_locality = response
+                .object
+                .words
+                .iter()
+                .find(|word_entry| word_entry.source_locality == 119)
+                .unwrap()
+                .locality;
+            assert_eq!(step.memory[fin_locality], 9_000_000_000);
         }
     }
 }
@@ -64,6 +96,7 @@ fn cambiar_una_entrada_altera_el_promedio_absoluto() {
         source: Some(exercise_source().into()),
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: vec![3, 1, -6, 8],
         optimize: false,
     });
@@ -77,6 +110,7 @@ fn n_no_se_incluye_en_el_vector_y_el_resultado_no_usa_ceil() {
         source: Some(exercise_source().into()),
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: vec![3, 4, -6, 7],
         optimize: false,
     });
@@ -90,6 +124,7 @@ fn traduce_filas_de_editor_a_fuente_y_ejecuta_el_programa_original() {
             source: None,
             data: prescribed_data(),
             instructions: prescribed_instructions(),
+            comments: Vec::new(),
             inputs: vec![3, 4, -6, 8],
             optimize,
         });
@@ -134,7 +169,12 @@ fn preprocesa_tokeniza_con_afd_y_construye_arbol_descendente() {
         .any(|token| { token.kind == "Opcode" && token.lexeme == "+8" && token.line == 4 }));
     assert!(response.dfa_trace.total_steps > 0);
     assert_eq!(
-        response.dfa_trace.steps.len(),
+        response
+            .dfa_trace
+            .steps
+            .iter()
+            .map(|step| step.character.chars().count())
+            .sum::<usize>(),
         response.dfa_trace.total_steps
     );
     assert!(!response.dfa_trace.truncated);
@@ -212,11 +252,54 @@ fn errores_lexicos_y_sintacticos_detienen_las_fases_posteriores() {
         .all(|phase| phase.details[0].starts_with("No ejecutada:")));
 }
 
+#[test]
+fn traza_afd_mayor_a_4096_transiciones_se_conserva_completa() {
+    let mut source = String::from("000 0\n100 -9 999 999 999\n");
+    for _ in 0..400 {
+        source.push_str("101 +8 000 000 001\n");
+    }
+    let response = run_source(&source, &[]);
+    assert!(!response.success);
+    assert!(response.dfa_trace.total_steps > 4096);
+    assert!(!response.dfa_trace.truncated);
+    assert_eq!(
+        response
+            .dfa_trace
+            .steps
+            .iter()
+            .map(|step| step.character.chars().count())
+            .sum::<usize>(),
+        response.dfa_trace.total_steps
+    );
+}
+
+#[test]
+fn comentarios_independientes_no_consumen_localidades() {
+    let response = run_machine(&MachineRequest {
+        source: None,
+        data: prescribed_data(),
+        instructions: prescribed_instructions(),
+        comments: vec!["comentario aparte".into(), "# nota adicional".into()],
+        inputs: vec![3, 4, -6, 8],
+        optimize: false,
+    });
+    assert!(response.success, "{:?}", response.diagnostics);
+    assert_eq!(response.outputs, vec![6]);
+    assert!(response.source.contains("# comentario aparte"));
+    assert!(response.source.contains("# nota adicional"));
+    assert!(response
+        .object
+        .words
+        .iter()
+        .any(|word| word.source_locality == 119));
+}
+
 fn run_source(source: &str, inputs: &[i64]) -> compilador_ln::machine::MachineResponse {
     run_machine(&MachineRequest {
         source: Some(source.into()),
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: inputs.to_vec(),
         optimize: false,
     })
@@ -386,6 +469,7 @@ fn fases_se_detienen_en_el_primer_error_y_no_inventan_codigo() {
         source: None,
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: Vec::new(),
         optimize: false,
     });
@@ -447,6 +531,7 @@ fn avisa_sobre_entradas_que_el_programa_no_consumio() {
         source: Some("000 0\n100 -9 999 999 999\n101 +9 000 000 000".into()),
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: vec![42],
         optimize: false,
     });
@@ -466,6 +551,7 @@ fn optimizacion_conserva_resultado_y_reduce_operacion_identidad() {
         source: Some(source.into()),
         data: Vec::new(),
         instructions: Vec::new(),
+        comments: Vec::new(),
         inputs: Vec::new(),
         optimize: true,
     });
@@ -479,4 +565,128 @@ fn optimizacion_conserva_resultado_y_reduce_operacion_identidad() {
     assert_eq!(optimized.object.words[0].word, 1_000_003);
     assert_eq!(raw.object.words[0].word, 1_001_000_003);
     assert_eq!(optimized.steps.last().unwrap().memory[101], 1_000_003);
+}
+
+#[test]
+fn optimizador_elimina_asignacion_muerta_y_reubica_sucesores() {
+    let source = "000 0\n001 9\n002 0\n100 -9 999 999 999\n101 +0 001 000 002\n102 -8 001 000 000\n103 +9 000 000 000";
+    let raw = run_source(source, &[]);
+    let optimized = run_machine(&MachineRequest {
+        source: Some(source.into()),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        comments: Vec::new(),
+        inputs: Vec::new(),
+        optimize: true,
+    });
+
+    assert!(raw.success, "{:?}", raw.diagnostics);
+    assert!(optimized.success, "{:?}", optimized.diagnostics);
+    assert_eq!(raw.outputs, vec![9]);
+    assert_eq!(optimized.outputs, raw.outputs);
+    assert_eq!(optimized.optimization_report.removed_localities, vec![101]);
+    assert!(optimized
+        .optimization_report
+        .changes
+        .iter()
+        .any(|change| change.locality == 101
+            && change.reason.contains("asignación muerta")
+            && change.after.contains("eliminada")));
+    assert_eq!(optimized.quadruples[0].locality, 101);
+    assert_eq!(optimized.quadruples[0].source_locality, 102);
+    assert_eq!(optimized.steps[0].source_locality, 102);
+    assert_eq!(optimized.object.words[0].locality, 101);
+    assert_eq!(optimized.object.words[0].source_locality, 102);
+}
+
+#[test]
+fn optimizador_elimina_codigo_inalcanzable_y_reubica_destinos() {
+    let unreachable_after_fin = run_machine(&MachineRequest {
+        source: Some(
+            "000 0\n001 9\n100 -9 999 999 999\n101 +9 000 000 000\n102 -8 001 000 000\n103 +9 000 000 000"
+                .into(),
+        ),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        comments: Vec::new(),
+        inputs: Vec::new(),
+        optimize: true,
+    });
+    assert!(
+        unreachable_after_fin.success,
+        "{:?}",
+        unreachable_after_fin.diagnostics
+    );
+    assert_eq!(unreachable_after_fin.steps.len(), 1);
+    assert_eq!(
+        unreachable_after_fin.optimization_report.removed_localities,
+        vec![102, 103]
+    );
+
+    let constant_branch = run_machine(&MachineRequest {
+        source: Some(
+            "000 0\n001 9\n002 5\n100 -9 999 999 999\n101 +4 000 000 104\n102 -8 002 000 000\n103 +9 000 000 000\n104 -8 001 000 000\n105 +9 000 000 000"
+                .into(),
+        ),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        comments: Vec::new(),
+        inputs: Vec::new(),
+        optimize: true,
+    });
+    assert!(constant_branch.success, "{:?}", constant_branch.diagnostics);
+    assert_eq!(constant_branch.outputs, vec![9]);
+    assert_eq!(constant_branch.quadruples[0].result, 102);
+    assert_eq!(constant_branch.quadruples[0].source_locality, 101);
+    assert_eq!(
+        constant_branch.optimization_report.removed_localities,
+        vec![102, 103]
+    );
+    assert_eq!(
+        constant_branch
+            .optimization_report
+            .changes
+            .iter()
+            .find(|change| change.locality == 101)
+            .unwrap()
+            .reason,
+        "destino de salto reubicado tras compactar el código"
+    );
+}
+
+#[test]
+fn optimizador_conserva_operaciones_que_pueden_fallar_y_lecturas_de_entrada() {
+    let overflow = run_machine(&MachineRequest {
+        source: Some(
+            format!("000 0\n001 {}\n002 1\n003 0\n100 -9 999 999 999\n101 +1 001 002 003\n102 +9 000 000 000", i64::MAX),
+        ),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        comments: Vec::new(),
+        inputs: Vec::new(),
+        optimize: true,
+    });
+    assert!(!overflow.success);
+    assert_eq!(overflow.quadruples.len(), 2);
+    assert!(overflow
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.phase == 8
+            && diagnostic.message.contains("Desbordamiento en suma")));
+
+    let input = run_machine(&MachineRequest {
+        source: Some(
+            "000 0\n001 0\n002 0\n100 -9 999 999 999\n101 +8 000 000 002\n102 -8 001 000 000\n103 +9 000 000 000"
+                .into(),
+        ),
+        data: Vec::new(),
+        instructions: Vec::new(),
+        comments: Vec::new(),
+        inputs: vec![42],
+        optimize: true,
+    });
+    assert!(input.success, "{:?}", input.diagnostics);
+    assert_eq!(input.outputs, vec![0]);
+    assert_eq!(input.steps[0].quad.op, "+8");
+    assert!(!input.optimization_report.removed_localities.contains(&101));
 }

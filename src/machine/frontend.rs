@@ -2,8 +2,6 @@ use super::{DataCell, InstructionCell, MachineDiagnostic};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-const MAX_DFA_TRACE_STEPS: usize = 4096;
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PreprocessedLine {
     pub line: usize,
@@ -628,9 +626,19 @@ fn record_transition(
     emitted_token: Option<String>,
 ) {
     trace.total_steps += 1;
-    if trace.steps.len() >= MAX_DFA_TRACE_STEPS {
-        trace.truncated = true;
-        return;
+    if emitted_token.is_none() && from_state == to_state {
+        if let Some(previous) = trace.steps.last_mut() {
+            let previous_length = previous.character.chars().count();
+            if previous.line == line
+                && previous.from_state == from_state
+                && previous.to_state == to_state
+                && previous.emitted_token.is_none()
+                && previous.column + previous_length == column
+            {
+                previous.character.push(character);
+                return;
+            }
+        }
     }
     trace.steps.push(DfaTransition {
         line,
