@@ -19,9 +19,9 @@
     <section class="left">
       <div class="tables">
         <section class="data-panel">
-          <h2>Datos · localidades 000–099</h2>
+          <div class="section-heading"><h2>Datos · localidades 000–099</h2><button id="addData" class="secondary">Insertar valor</button></div>
           <div class="navigate"><label for="dataJump">Ir a localidad</label><input id="dataJump" type="number" min="0" max="99" value="0"><button id="jumpData" class="secondary">Ir</button></div>
-          <table><thead><tr><th>Localidad</th><th>Valor</th><th>Comentario</th></tr></thead><tbody id="dataRows"></tbody></table>
+          <table><thead><tr><th>Localidad</th><th>Valor</th><th>Comentario</th><th></th></tr></thead><tbody id="dataRows"></tbody></table>
         </section>
         <section class="delimiter-panel">
           <h2>Delimitador</h2>
@@ -31,7 +31,8 @@
       <section class="instruction-panel">
         <div class="section-heading"><h2>Instrucciones · desde 101</h2><button id="addInstruction" class="secondary">Insertar fila</button></div>
         <div class="navigate"><label for="instructionJump">Ir a localidad</label><input id="instructionJump" type="number" min="101" max="999" value="101"><button id="jumpInstruction" class="secondary">Ir</button></div>
-        <table><thead><tr><th>Localidad</th><th>Operación</th><th>Primero</th><th>Segundo</th><th>Resultado</th><th>Comentario #</th><th></th></tr></thead><tbody id="instructionRows"></tbody></table>
+        <table><thead><tr><th>Localidad</th><th>S</th><th>O</th><th>Op1</th><th>Op2</th><th>Op3</th><th>Comentario #</th><th></th></tr></thead><tbody id="instructionRows"></tbody></table>
+        <label class="comment-editor">Comentarios independientes · no consumen localidad<textarea id="standaloneComments" rows="2" placeholder="# comentario fuera de una fila"></textarea></label>
         <details class="source-preview"><summary>Fuente de máquina generada por Rust</summary><p id="sourceStatus">La fuente se genera desde las tablas al compilar.</p><pre id="sourcePreview"></pre></details>
       </section>
     </section>
@@ -39,9 +40,14 @@
       <section class="phases"><h2>Las 8 fases</h2><div id="phaseTabs" role="tablist"></div><div id="phaseDetail" role="tabpanel">Compila para ver el detalle de cada fase.</div></section>
       <section class="execution-panel">
         <h2>Ejecución y cuádruplas</h2>
-        <div class="controls"><button id="firstStep" class="secondary">Inicio</button><button id="prevStep" class="secondary">Anterior</button><button id="nextStep" class="primary">Siguiente</button></div>
+        <div class="controls">
+          <button id="restart" class="secondary">Reiniciar</button><button id="prevStep" class="secondary">Anterior</button>
+          <button id="playPause" class="primary">Reproducir</button><button id="nextStep" class="secondary">Siguiente</button>
+          <label class="speed-control">Velocidad <input id="playSpeed" type="range" min="150" max="1800" step="150" value="600"><output id="speedLabel">600 ms</output></label>
+        </div>
         <pre id="quadruples"></pre>
         <div id="execution" class="execution">Sin ejecución.</div>
+        <section class="console"><h3>Consola</h3><div id="consoleOutput" aria-live="polite">Sin salida.</div></section>
       </section>
     </aside>
   </main>

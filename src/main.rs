@@ -82,7 +82,7 @@ fn handle(mut stream: TcpStream) {
         ("GET","/styles.css") => ("200 OK","text/css; charset=utf-8",include_bytes!("../web/styles.css").to_vec()),
         ("GET","/app.js") => ("200 OK","application/javascript; charset=utf-8",include_bytes!("../web/app.js").to_vec()),
         ("GET","/api/health") => ("200 OK","application/json",br#"{"status":"ok","compiler":"rust"}"#.to_vec()),
-        ("GET","/api/phases") => ("200 OK","application/json",r#"{"phases":[{"number":1,"name":"Análisis léxico"},{"number":2,"name":"Análisis sintáctico"},{"number":3,"name":"Análisis semántico"},{"number":4,"name":"Generación intermedia"},{"number":5,"name":"Optimización"},{"number":6,"name":"Generación de código"},{"number":7,"name":"Ensamblado"},{"number":8,"name":"Ejecutar en RAM"}]}"#.as_bytes().to_vec()),
+        ("GET","/api/phases") => ("200 OK","application/json",r#"{"phases":[{"number":1,"name":"Preprocesamiento y DFA léxico"},{"number":2,"name":"Análisis sintáctico descendente"},{"number":3,"name":"Análisis semántico"},{"number":4,"name":"Generación de representación intermedia"},{"number":5,"name":"Optimización de flujo"},{"number":6,"name":"Generación de código objeto"},{"number":7,"name":"Ensamblado y verificación"},{"number":8,"name":"Ejecución paso a paso en RAM"}]}"#.as_bytes().to_vec()),
         ("POST","/api/machine"|"/api/execute"|"/api/ejecutar"|"/api/run") => {
             match serde_json::from_str::<MachineRequest>(&body) {
                 Ok(request)=>{
